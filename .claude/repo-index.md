@@ -467,9 +467,12 @@ app/services/telegram/work_bot/commands/whoami.rb — module Telegram, module Wo
 app/services/telegram/work_bot/commands/whoami_force.rb — module Telegram, module WorkBot, module Commands, class WhoamiForce
 app/services/telegram/work_bot/commands_menu_sync.rb — module Telegram, module WorkBot, class CommandsMenuSync
 app/services/telegram/work_bot/daily_digest_job.rb — module Telegram, module WorkBot, class DailyDigestJob
+app/services/telegram/work_bot/dashboard_blacklist.rb — module Telegram, module WorkBot, class DashboardBlacklist
 app/services/telegram/work_bot/dashboard_lead_card.rb — module Telegram, module WorkBot, class DashboardLeadCard
+app/services/telegram/work_bot/dashboard_lead_selection.rb — module Telegram, module WorkBot, class DashboardLeadSelection
 app/services/telegram/work_bot/dashboard_list_page.rb — module Telegram, module WorkBot, class DashboardListPage
 app/services/telegram/work_bot/dashboard_pagination.rb — module Telegram, module WorkBot, module DashboardPagination
+app/services/telegram/work_bot/dashboard_spam_trash.rb — module Telegram, module WorkBot, class DashboardSpamTrash
 app/services/telegram/work_bot/dashboard_staff_card.rb — module Telegram, module WorkBot, class DashboardStaffCard
 app/services/telegram/work_bot/dashboard_staff_metrics.rb — module Telegram, module WorkBot, class DashboardStaffMetrics
 app/services/telegram/work_bot/deal_mirror.rb — module Telegram, module WorkBot, class DealMirror
@@ -480,6 +483,7 @@ app/services/telegram/work_bot/hashtag_handler.rb — module Telegram, module Wo
 app/services/telegram/work_bot/lead_announcer.rb — module Telegram, module WorkBot, class LeadAnnouncer
 app/services/telegram/work_bot/lead_assignment.rb — module Telegram, module WorkBot, class LeadAssignment
 app/services/telegram/work_bot/lead_closure.rb — module Telegram, module WorkBot, class LeadClosure
+app/services/telegram/work_bot/lead_spam_marker.rb — module Telegram, module WorkBot, class LeadSpamMarker
 app/services/telegram/work_bot/lead_stage_transition.rb — module Telegram, module WorkBot, class LeadStageTransition
 app/services/telegram/work_bot/lead_task_creator.rb — module Telegram, module WorkBot, class LeadTaskCreator
 app/services/telegram/work_bot/owner_intake_processor.rb — module Telegram, module WorkBot, class OwnerIntakeProcessor

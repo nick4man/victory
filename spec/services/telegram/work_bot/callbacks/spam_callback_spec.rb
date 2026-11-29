@@ -129,4 +129,52 @@ RSpec.describe Telegram::WorkBot::Callbacks::SpamCallback do
       expect(acks.last[:text]).to include('руководителей')
     end
   end
+
+  # issue #288 — пометка спамом банит контакт лида: следующий сабмит с тех
+  # же реквизитов дропается антиспам-гейтом до диспетчерской.
+  describe 'бан контакта в SpamBlockedEntry (issue #288)' do
+    before do
+      lead.update!(metadata: lead.metadata.merge(
+        'email' => 'Spammer@Example.com', 'phone' => '+7 (900) 123-45-67', 'ip' => '203.0.113.77'
+      ))
+    end
+
+    it 'пишет email/phone/IP локальными blocked-записями' do
+      run
+
+      entries = SpamBlockedEntry.where(source: 'local')
+      expect(entries.map(&:entry_type)).to contain_exactly('email', 'phone', 'ip')
+      expect(entries).to all(be_status_blocked)
+    end
+
+    it 'контакт из metadata матчится гейтом в канонической форме' do
+      run
+
+      expect(SpamBlockedEntry.contact_blocked?(email: 'spammer@example.com')).to be true
+      expect(SpamBlockedEntry.contact_blocked?(phone: '89001234567')).to be true
+      expect(SpamBlockedEntry.ip_blocked?('203.0.113.77')).to be true
+    end
+
+    it 'заблокированные контакты фиксируются в metadata лида для аудита' do
+      run
+
+      expect(lead.reload.metadata['spam_blocked_contacts'])
+        .to contain_exactly('email:spammer@example.com', 'phone:79001234567', 'ip:203.0.113.77')
+    end
+
+    it 'повторная пометка не дублирует записи блэклиста' do
+      run
+      run
+
+      expect(SpamBlockedEntry.where(source: 'local').count).to eq(3)
+    end
+
+    it 'лид без контактов в metadata помечается без записей в блэклист' do
+      lead.update!(metadata: {})
+      run
+
+      expect(lead.reload.current_stage).to eq('closed_lost')
+      expect(SpamBlockedEntry.count).to eq(0)
+    end
+  end
 end

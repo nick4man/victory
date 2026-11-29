@@ -186,6 +186,10 @@ module Telegram
               { text: '🔍 Поиск',       callback_data: 'dashboard:drill:search' }
             ],
             [
+              { text: '🗑 Спам',        callback_data: 'dashboard:drill:spam' },
+              { text: '🚫 Блэклист',    callback_data: 'dashboard:drill:blacklist' }
+            ],
+            [
               { text: '🔄 Обновить',    callback_data: 'dashboard:refresh' }
             ]
           ]

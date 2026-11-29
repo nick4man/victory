@@ -143,7 +143,14 @@ module Telegram
       # === Общее ===
 
       def footer(section, page, total)
-        [DashboardPagination.nav_row(section, page, total), back_row(section, page)]
+        # Режим массового выбора (issue #288) — только у списка лидов;
+        # строка вставлена первой, чтобы навигация/«Назад» держали позиции.
+        rows = section == :leads ? [select_row(page)] : []
+        rows + [DashboardPagination.nav_row(section, page, total), back_row(section, page)]
+      end
+
+      def select_row(page)
+        [{ text: '☑️ Выбрать (массовые действия)', callback_data: "dashboard:leadsel:p:#{page}" }]
       end
 
       def back_row(section, page)

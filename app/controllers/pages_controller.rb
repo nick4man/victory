@@ -115,7 +115,11 @@ class PagesController < ApplicationController
     guard = ContactFormSpamGuard.new(
       honeypot: params[ContactFormSpamGuard::HONEYPOT_PARAM],
       rendered_at: rendered_at,
-      ip: request.remote_ip
+      ip: request.remote_ip,
+      # #288: контакт сабмита сверяется с блэклистом (бан пометкой спамом).
+      email: params[:email],
+      phone: params[:phone],
+      visitor_token: current_visitor_token
     ).call
 
     if guard.spam

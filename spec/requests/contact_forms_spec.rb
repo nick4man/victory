@@ -134,6 +134,39 @@ RSpec.describe 'Антиспам-гейт /contact_forms/*', type: :request do
     end
   end
 
+  describe 'контактный блэклист quick_inquiry (issue #288)' do
+    it 'дропает submit с забаненным email молча: success-ответ, без Inquiry' do
+      SpamBlockedEntry.block_contact_locally!(email: 'ivan@example.com')
+      token = fresh_token
+
+      expect { submit_quick_inquiry({ rendered_at_token: token }) }.not_to change(Inquiry, :count)
+
+      expect(response).to redirect_to(root_path)
+      expect(flash[:notice]).to be_present
+      expect(flash[:alert]).to be_blank
+    end
+
+    it 'дропает submit с забаненным телефоном из формы' do
+      SpamBlockedEntry.block_contact_locally!(phone: inquiry_params[:phone])
+      token = fresh_token
+
+      expect { submit_quick_inquiry({ rendered_at_token: token }) }.not_to change(Inquiry, :count)
+      expect(response).to redirect_to(root_path)
+    end
+
+    it 'снятие бана (blacklist-раздел) возвращает контакт к жизни: follow-up проходит' do
+      entry = SpamBlockedEntry.block_contact_locally!(email: 'ivan@example.com').first
+      token = fresh_token
+      expect { submit_quick_inquiry({ rendered_at_token: token }) }.not_to change(Inquiry, :count)
+
+      # Снятие бана — тот же soft-delete, что делает dashboard:blacklist:del:...:yes.
+      Telegram::WorkBot::DashboardBlacklist.new.remove(entry.id, actor: nil, page: 1)
+
+      token = fresh_token
+      expect { submit_quick_inquiry({ rendered_at_token: token }) }.to change(Inquiry, :count).by(1)
+    end
+  end
+
   describe 'rate limit quick_inquiry' do
     it 'четвёртый сабмит за час с одного IP дропается молча' do
       3.times do

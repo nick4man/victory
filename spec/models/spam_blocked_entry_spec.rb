@@ -3,7 +3,7 @@
 require 'rails_helper'
 
 RSpec.describe SpamBlockedEntry do
-  it { is_expected.to define_enum_for(:entry_type).with_values(domain: 'domain', url: 'url', ip: 'ip').with_prefix.backed_by_column_of_type(:string) }
+  it { is_expected.to define_enum_for(:entry_type).with_values(domain: 'domain', url: 'url', ip: 'ip', email: 'email', phone: 'phone', visitor_token: 'visitor_token').with_prefix.backed_by_column_of_type(:string) }
   it { is_expected.to define_enum_for(:status).with_values(suspect: 'suspect', blocked: 'blocked').with_prefix.backed_by_column_of_type(:string) }
 
   it 'soft-delete: default_scope скрывает удалённые, unscoped отдаёт' do
@@ -372,6 +372,77 @@ RSpec.describe SpamBlockedEntry do
 
       expect(entry.reload.hits).to eq(3)
       expect(entry.hit_tokens.size).to eq(1)
+    end
+  end
+
+  # issue #288 — контактные идентификаторы лида (email/phone/visitor_token)
+  # в блэклисте: бан пометкой спамом и сверка сабмита гейтом.
+  describe '.block_contact_locally! / .contact_blocked?' do
+    it 'пишет каждый известный идентификатор отдельной локальной blocked-записью' do
+      entries = described_class.block_contact_locally!(
+        email: 'Spam@Example.com', phone: '+7 (900) 123-45-67',
+        visitor_token: 'vt-123', ip: '203.0.113.50'
+      )
+
+      expect(entries.map(&:entry_type)).to contain_exactly('email', 'phone', 'visitor_token', 'ip')
+      expect(entries).to all(be_status_blocked)
+      expect(entries.map(&:source)).to all(eq('local'))
+    end
+
+    it 'нормализует email и телефон к каноническому ключу' do
+      described_class.block_contact_locally!(email: 'Spam@Example.com', phone: '8 (900) 123-45-67')
+
+      expect(described_class.contact_blocked?(email: 'spam@example.com')).to be true
+      expect(described_class.contact_blocked?(email: ' SPAM@example.COM ')).to be true
+      expect(described_class.contact_blocked?(phone: '+79001234567')).to be true
+      expect(described_class.contact_blocked?(phone: '89001234567')).to be true
+    end
+
+    it 'забаненный visitor_token матчится, чужой — нет' do
+      described_class.block_contact_locally!(visitor_token: 'vt-spammer')
+
+      expect(described_class.contact_blocked?(visitor_token: 'vt-spammer')).to be true
+      expect(described_class.contact_blocked?(visitor_token: 'vt-human')).to be false
+    end
+
+    it 'IP уходит в entry_type ip и матчится через ip_blocked?' do
+      described_class.block_contact_locally!(ip: '203.0.113.50')
+
+      expect(described_class.ip_blocked?('203.0.113.50')).to be true
+    end
+
+    it 'пустой вход — пустой результат без записей' do
+      expect(described_class.block_contact_locally!).to eq([])
+      expect(described_class.count).to eq(0)
+    end
+
+    it 'мусорный телефон (<10 цифр) ключом не становится' do
+      described_class.block_contact_locally!(phone: '123')
+
+      expect(described_class.entry_type_phone.count).to eq(0)
+      expect(described_class.contact_blocked?(phone: '123')).to be false
+    end
+
+    it 'suspect-запись контакта не блокирует' do
+      described_class.block_contact_locally!(email: 'suspect@example.com')
+      described_class.where(entry_type: :email).update_all(status: 'suspect')
+
+      expect(described_class.contact_blocked?(email: 'suspect@example.com')).to be false
+    end
+
+    it 'soft-deleted запись контакта не блокирует (снятие бана из блэклиста)' do
+      entry = described_class.block_contact_locally!(email: 'free@example.com').first
+      entry.update_columns(deleted_at: Time.current)
+
+      expect(described_class.contact_blocked?(email: 'free@example.com')).to be false
+    end
+
+    it 'повторный бан того же контакта идемпотентен (upsert той же строки)' do
+      first = described_class.block_contact_locally!(email: 'dup@example.com').first
+      second = described_class.block_contact_locally!(email: 'dup@example.com').first
+
+      expect(second.id).to eq(first.id)
+      expect(described_class.entry_type_email.count).to eq(1)
     end
   end
 end

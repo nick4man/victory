@@ -638,9 +638,12 @@ app/
         cheatsheet_renderer.rb
         commands_menu_sync.rb
         daily_digest_job.rb
+        dashboard_blacklist.rb
         dashboard_lead_card.rb
+        dashboard_lead_selection.rb
         dashboard_list_page.rb
         dashboard_pagination.rb
+        dashboard_spam_trash.rb
         dashboard_staff_card.rb
         dashboard_staff_metrics.rb
         deal_mirror.rb
@@ -651,6 +654,7 @@ app/
         lead_announcer.rb
         lead_assignment.rb
         lead_closure.rb
+        lead_spam_marker.rb
         lead_stage_transition.rb
         lead_task_creator.rb
         owner_intake_processor.rb
@@ -7608,28 +7612,6 @@ def build_name(payload)
 def build_metadata(payload, returning_client:, match_strategy: nil, match_confidence: nil)
 </file>
 
-<file path="app/services/lead/first_contact_quarantine.rb">
-module Lead
-⋮----
-class FirstContactQuarantine
-METADATA_KEY = 'quarantine'
-REASON_KEY   = 'quarantine_reason'
-AT_KEY       = 'quarantined_at'
-REASON       = 'first_contact_negative_classification'
-⋮----
-def initialize(ip:, classification:)
-⋮----
-def call
-⋮----
-def apply(attrs)
-⋮----
-private
-⋮----
-def first_contact?
-⋮----
-def negative?
-</file>
-
 <file path="app/services/lead/property_resolver.rb">
 module Lead
 ⋮----
@@ -9008,12 +8990,6 @@ module Callbacks
 class SpamCallback < Base
 ⋮----
 def handle
-⋮----
-private
-⋮----
-def tag_in_crm(lead)
-⋮----
-def delete_anchor_messages(lead)
 </file>
 
 <file path="app/services/telegram/work_bot/callbacks/task_action_callback.rb">
@@ -9825,6 +9801,135 @@ def group_commands
 def tg_format(entries)
 </file>
 
+<file path="app/services/telegram/work_bot/dashboard_blacklist.rb">
+module Telegram
+module WorkBot
+⋮----
+class DashboardBlacklist
+Result = Struct.new(:text, :keyboard, keyword_init: true)
+⋮----
+TYPE_LABELS = {
+⋮----
+def initialize(page: 1)
+⋮----
+def call
+⋮----
+def confirm_remove(entry_id, page)
+⋮----
+def remove(entry_id, actor:, page:)
+⋮----
+private
+⋮----
+def local_scope
+⋮----
+def local_count
+⋮----
+def feed_count
+⋮----
+def total_pages
+⋮----
+def entry_rows(entries, page)
+⋮----
+def entry_label(entry)
+⋮----
+def footer(page)
+⋮----
+def not_found(page)
+⋮----
+def read_only(entry, page)
+⋮----
+def actor_mention(actor)
+</file>
+
+<file path="app/services/telegram/work_bot/dashboard_lead_selection.rb">
+module Telegram
+module WorkBot
+⋮----
+class DashboardLeadSelection
+Result = Struct.new(:text, :keyboard, keyword_init: true)
+⋮----
+TTL = 1.hour
+ACTIONS = %w[del spam].freeze
+⋮----
+def initialize(tg_user:, client: Telegram::Client.new)
+⋮----
+def selected_ids
+⋮----
+def toggle(lead_id, page:)
+⋮----
+def select_page(page)
+⋮----
+def clear(page)
+⋮----
+def render(page)
+⋮----
+def confirm(action, page)
+⋮----
+def perform_delete(actor:, page:)
+⋮----
+def perform_spam(actor:, page:)
+⋮----
+private
+⋮----
+def confirm_copy(action, count)
+⋮----
+def done_result(text, page)
+⋮----
+def empty_result(page)
+⋮----
+def selected_leads
+⋮----
+def leads_scope
+⋮----
+def page_lead_ids(page)
+⋮----
+def total_pages
+⋮----
+def clamp_page(page)
+⋮----
+def toggle_rows(leads, selected, page)
+⋮----
+def select_footer(page, selected_count)
+⋮----
+def cache_key
+⋮----
+def write(ids)
+⋮----
+def actor_mention(actor)
+</file>
+
+<file path="app/services/telegram/work_bot/dashboard_spam_trash.rb">
+module Telegram
+module WorkBot
+⋮----
+class DashboardSpamTrash
+Result = Struct.new(:text, :keyboard, keyword_init: true)
+⋮----
+def initialize(page: 1)
+⋮----
+def call
+⋮----
+def restore(lead_id, actor:, page:)
+⋮----
+private
+⋮----
+def restore_attrs(lead, actor)
+⋮----
+def scope
+⋮----
+def count
+⋮----
+def total_pages
+⋮----
+def lead_rows(leads, page)
+⋮----
+def footer(page)
+⋮----
+def back_keyboard(page)
+⋮----
+def actor_mention(actor)
+</file>
+
 <file path="app/services/telegram/work_bot/deal_mirror.rb">
 module Telegram
 module WorkBot
@@ -9925,6 +10030,30 @@ def call
 private
 ⋮----
 def push_close_note
+</file>
+
+<file path="app/services/telegram/work_bot/lead_spam_marker.rb">
+module Telegram
+module WorkBot
+⋮----
+class LeadSpamMarker
+Result = Struct.new(:ok, :already, :blocked_contacts, keyword_init: true)
+⋮----
+def initialize(lead:, actor:, client: Telegram::Client.new)
+⋮----
+def call
+⋮----
+def self.delete_anchor_messages(lead, client:)
+⋮----
+private
+⋮----
+def already_marked?
+⋮----
+def block_contact
+⋮----
+def tag_in_crm
+⋮----
+def actor_mention
 </file>
 
 <file path="app/services/telegram/work_bot/lead_stage_transition.rb">
@@ -13401,49 +13530,6 @@ validates :domain, presence: true
 def self.allowlisted?(domain)
 </file>
 
-<file path="app/models/spam_blocked_entry.rb">
-class SpamBlockedEntry < ApplicationRecord
-⋮----
-QUORUM = 3
-HIT_WINDOW = 24.hours
-HIT_KEYS_CAP = 20
-CIDR_CACHE_KEY = 'spam_blocked_cidrs'
-CIDR_CACHE_TTL = 1.hour
-⋮----
-IP_GATE_QUORUM = 5
-IP_GATE_WINDOW = 1.hour
-⋮----
-enum :entry_type, { domain: 'domain', url: 'url', ip: 'ip' }, prefix: true
-enum :status, { suspect: 'suspect', blocked: 'blocked' }, prefix: true
-⋮----
-default_scope { not_deleted }
-scope :not_deleted, -> { where(deleted_at: nil) }
-⋮----
-validates :value, presence: true
-⋮----
-before_validation :assign_value_digest
-⋮----
-def self.digest_for(value)
-⋮----
-def self.ip_blocked?(ip)
-⋮----
-def self.find_block_for(host:, path: nil)
-⋮----
-def self.record_hit!(entry, ip:, visitor_token: nil, dedup: true)
-⋮----
-def self.record_gate_hit!(ip:, visitor_token: nil)
-⋮----
-def self.block_locally!(raw, status: :blocked)
-⋮----
-def self.ip_literal?(raw)
-⋮----
-def self.upsert_local_entry(entry_type, value, status)
-⋮----
-private
-⋮----
-def assign_value_digest
-</file>
-
 <file path="app/models/telegram_webhook_ack.rb">
 class TelegramWebhookAck < ApplicationRecord
 validates :update_id,    presence: true, uniqueness: { scope: :bot }
@@ -13641,6 +13727,28 @@ def questions_count(staff)
 def documents_count(staff)
 ⋮----
 def upsert!(staff, metrics)
+</file>
+
+<file path="app/services/lead/first_contact_quarantine.rb">
+module Lead
+⋮----
+class FirstContactQuarantine
+METADATA_KEY = 'quarantine'
+REASON_KEY   = 'quarantine_reason'
+AT_KEY       = 'quarantined_at'
+REASON       = 'first_contact_negative_classification'
+⋮----
+def initialize(ip:, classification:)
+⋮----
+def call
+⋮----
+def apply(attrs)
+⋮----
+private
+⋮----
+def first_contact?
+⋮----
+def negative?
 </file>
 
 <file path="app/services/lead/intake.rb">
@@ -14438,6 +14546,8 @@ def staff_rows(staff, metrics, page)
 ⋮----
 def footer(section, page, total)
 ⋮----
+def select_row(page)
+⋮----
 def back_row(section, page)
 ⋮----
 def time_ago(time)
@@ -15015,6 +15125,8 @@ extend ActiveSupport::Concern
 private
 ⋮----
 def public_form_spam_gate(form, rate_limit: PublicFormSpamGate::DEFAULT_RATE_LIMIT_PER_HOUR,
+⋮----
+def spam_gate_contact_params
 </file>
 
 <file path="app/controllers/concerns/visitor_identity.rb">
@@ -15353,99 +15465,6 @@ class AdminMailer < ApplicationMailer
 def property_reported(property, reporter, reason, description)
 </file>
 
-<file path="app/models/inquiry.rb">
-include AASM
-⋮----
-PHONE_OPTIONAL_SOURCES = %w[tg_dm crm_webhook].freeze
-⋮----
-def self.ransackable_attributes(auth_object = nil)
-⋮----
-def self.ransackable_associations(auth_object = nil)
-⋮----
-def self.statistics(period = :all)
-⋮----
-def self.calculate_conversion_rate(scope = all)
-⋮----
-def self.calculate_avg_response_time(scope = all)
-⋮----
-def full_contact_info
-⋮----
-def formatted_phone
-⋮----
-def type_label
-⋮----
-def status_label
-⋮----
-def status_badge_class
-⋮----
-def priority_badge_class
-⋮----
-def response_time_minutes
-⋮----
-def overdue?
-⋮----
-def scheduled_soon?
-⋮----
-def assign_to!(agent_user)
-⋮----
-def unassign!
-⋮----
-def mark_processed!
-⋮----
-def cancel_with_reason!(reason)
-⋮----
-def set_metadata(key, value)
-⋮----
-def get_metadata(key)
-⋮----
-def test?
-⋮----
-def quarantined?
-⋮----
-def from_mobile?
-⋮----
-def has_utm_params?
-⋮----
-def utm_string
-⋮----
-def notify_admins!
-⋮----
-def notify_user_of_status_change!
-⋮----
-def property_title
-⋮----
-def property_url
-⋮----
-def agent_name
-⋮----
-Rails.logger.warn("[Inquiry##{id}] auto_create_referral failed: #{e.class}: #{e.message.truncate(200)}")
-⋮----
-def normalize_phone
-⋮----
-def set_default_source
-⋮----
-def detect_staff_test_submission
-⋮----
-def assign_to_agent
-⋮----
-def send_notifications
-⋮----
-def push_to_work_bot
-⋮----
-def notify_status_change
-⋮----
-def broadcast_cabinet_status_change
-⋮----
-def phone_format
-⋮----
-def preferred_date_in_future
-⋮----
-def property_or_message_required
-# Mortgage inquiries carry program details in metadata, not a property
-# FK — exempt them from the property-or-message rule so /services/mortgage
-# applications validate cleanly.
-</file>
-
 <file path="app/models/lead_event.rb">
 class LeadEvent < ApplicationRecord
 SOURCES = ['site_form', 'site_valuation', 'site_mortgage', 'tg_dm', 'manual', 'crm_webhook'].freeze
@@ -15524,6 +15543,60 @@ private
 def enqueue_embed_if_relevant_changed
 ⋮----
 def detect_staff_test_submission
+</file>
+
+<file path="app/models/spam_blocked_entry.rb">
+class SpamBlockedEntry < ApplicationRecord
+⋮----
+QUORUM = 3
+HIT_WINDOW = 24.hours
+HIT_KEYS_CAP = 20
+CIDR_CACHE_KEY = 'spam_blocked_cidrs'
+CIDR_CACHE_TTL = 1.hour
+⋮----
+IP_GATE_QUORUM = 5
+IP_GATE_WINDOW = 1.hour
+⋮----
+enum :entry_type, { domain: 'domain', url: 'url', ip: 'ip',
+                      email: 'email', phone: 'phone', visitor_token: 'visitor_token' }, prefix: true
+enum :status, { suspect: 'suspect', blocked: 'blocked' }, prefix: true
+⋮----
+CONTACT_ENTRY_TYPES = %w[email phone visitor_token].freeze
+⋮----
+default_scope { not_deleted }
+scope :not_deleted, -> { where(deleted_at: nil) }
+⋮----
+validates :value, presence: true
+⋮----
+before_validation :assign_value_digest
+⋮----
+def self.digest_for(value)
+⋮----
+def self.ip_blocked?(ip)
+⋮----
+def self.contact_blocked?(email: nil, phone: nil, visitor_token: nil)
+⋮----
+def self.block_contact_locally!(email: nil, phone: nil, visitor_token: nil, ip: nil)
+⋮----
+def self.normalize_contact_email(value)
+⋮----
+def self.normalize_contact_phone(value)
+⋮----
+def self.find_block_for(host:, path: nil)
+⋮----
+def self.record_hit!(entry, ip:, visitor_token: nil, dedup: true)
+⋮----
+def self.record_gate_hit!(ip:, visitor_token: nil)
+⋮----
+def self.block_locally!(raw, status: :blocked)
+⋮----
+def self.ip_literal?(raw)
+⋮----
+def self.upsert_local_entry(entry_type, value, status)
+⋮----
+private
+⋮----
+def assign_value_digest
 </file>
 
 <file path="app/services/chat/test_mode.rb">
@@ -15707,6 +15780,12 @@ def handle
 ⋮----
 private
 ⋮----
+def handle_lead_selection
+⋮----
+def handle_spam_trash
+⋮----
+def handle_blacklist
+⋮----
 def handle_lead_card
 ⋮----
 def parse_lead_route(rest)
@@ -15718,6 +15797,10 @@ def handle_list(section)
 def handle_staff
 ⋮----
 def render_list(section, page)
+⋮----
+def render_spam_trash(page)
+⋮----
+def render_blacklist(page)
 ⋮----
 def refresh_main
 ⋮----
@@ -16083,6 +16166,99 @@ def release_digest
 def responsible
 ⋮----
 def last_rework_comment
+</file>
+
+<file path="app/models/inquiry.rb">
+include AASM
+⋮----
+PHONE_OPTIONAL_SOURCES = %w[tg_dm crm_webhook].freeze
+⋮----
+def self.ransackable_attributes(auth_object = nil)
+⋮----
+def self.ransackable_associations(auth_object = nil)
+⋮----
+def self.statistics(period = :all)
+⋮----
+def self.calculate_conversion_rate(scope = all)
+⋮----
+def self.calculate_avg_response_time(scope = all)
+⋮----
+def full_contact_info
+⋮----
+def formatted_phone
+⋮----
+def type_label
+⋮----
+def status_label
+⋮----
+def status_badge_class
+⋮----
+def priority_badge_class
+⋮----
+def response_time_minutes
+⋮----
+def overdue?
+⋮----
+def scheduled_soon?
+⋮----
+def assign_to!(agent_user)
+⋮----
+def unassign!
+⋮----
+def mark_processed!
+⋮----
+def cancel_with_reason!(reason)
+⋮----
+def set_metadata(key, value)
+⋮----
+def get_metadata(key)
+⋮----
+def test?
+⋮----
+def quarantined?
+⋮----
+def from_mobile?
+⋮----
+def has_utm_params?
+⋮----
+def utm_string
+⋮----
+def notify_admins!
+⋮----
+def notify_user_of_status_change!
+⋮----
+def property_title
+⋮----
+def property_url
+⋮----
+def agent_name
+⋮----
+Rails.logger.warn("[Inquiry##{id}] auto_create_referral failed: #{e.class}: #{e.message.truncate(200)}")
+⋮----
+def normalize_phone
+⋮----
+def set_default_source
+⋮----
+def detect_staff_test_submission
+⋮----
+def assign_to_agent
+⋮----
+def send_notifications
+⋮----
+def push_to_work_bot
+⋮----
+def notify_status_change
+⋮----
+def broadcast_cabinet_status_change
+⋮----
+def phone_format
+⋮----
+def preferred_date_in_future
+⋮----
+def property_or_message_required
+# Mortgage inquiries carry program details in metadata, not a property
+# FK — exempt them from the property-or-message rule so /services/mortgage
+# applications validate cleanly.
 </file>
 
 <file path="app/models/telegram_user.rb">
@@ -16486,124 +16662,6 @@ def text(_tg_user)
 def keyboard(tg_user)
 </file>
 
-<file path="app/services/contact_form_spam_guard.rb">
-class ContactFormSpamGuard
-⋮----
-MIN_FILL_SECONDS = 3
-⋮----
-HONEYPOT_PARAM = :contact_code
-⋮----
-ALERT_THRESHOLD = 10
-⋮----
-REASONS = %w[honeypot no_render_timestamp too_fast spam_ip].freeze
-⋮----
-IP_HIT_REASONS = %w[no_render_timestamp too_fast].freeze
-⋮----
-Result = Struct.new(:spam, :suspicious, :reason, keyword_init: true)
-⋮----
-def rendered_at_token(now = Time.current)
-⋮----
-def verify_rendered_at_token(token)
-⋮----
-def form_csrf_token(binding)
-⋮----
-def verify_form_csrf_token(token, binding)
-⋮----
-def record(reason:, ip:, ua:)
-⋮----
-def counter_key(reason)
-⋮----
-def alert_key(reason)
-⋮----
-def sanitize_user_agent(ua)
-⋮----
-private
-⋮----
-def verifier(purpose = 'contact_form_rendered_at')
-⋮----
-def increment_counter(reason)
-⋮----
-def log_alert(reason, count)
-⋮----
-def mark_alert_fired(reason)
-⋮----
-def initialize(honeypot:, rendered_at:, ip: nil, now: Time.current)
-⋮----
-def call
-⋮----
-private
-⋮----
-def spam(reason)
-⋮----
-def suspicious(reason)
-</file>
-
-<file path="app/services/public_form_spam_gate.rb">
-class PublicFormSpamGate
-⋮----
-MIN_FILL_SECONDS = 3
-⋮----
-IDEMPOTENCY_WINDOW = 15.minutes
-⋮----
-DEFAULT_RATE_LIMIT_PER_HOUR = 3
-⋮----
-ALERT_THRESHOLD = 10
-⋮----
-DROP_REASONS = %w[honeypot spam_ip no_render_timestamp too_fast rate_limit duplicate].freeze
-⋮----
-IP_HIT_REASONS = %w[rate_limit duplicate too_fast no_render_timestamp].freeze
-⋮----
-HONEYPOT_PARAM = ContactFormSpamGuard::HONEYPOT_PARAM
-⋮----
-Result = Struct.new(:spam, :suspicious, :reason, keyword_init: true)
-⋮----
-def rendered_at_token(now = Time.current)
-⋮----
-def verify_rendered_at_token(token)
-⋮----
-def duplicate_submit?(form, visitor_token)
-⋮----
-def rate_limit_key(form, ip)
-⋮----
-def counter_key(form, reason)
-⋮----
-def alert_key(form, reason)
-⋮----
-def idempotency_key(form, visitor_token)
-⋮----
-def record(form:, reason:, ip:, ua:)
-⋮----
-private
-⋮----
-def mark_alert_fired(form, reason)
-⋮----
-attr_reader :reason
-⋮----
-def initialize(form:, honeypot:, rendered_at:, ip:, visitor_token:,
-⋮----
-def call
-⋮----
-def spam?
-⋮----
-def suspicious?
-⋮----
-def record(ua:)
-⋮----
-def release_idempotency_marker!
-⋮----
-def reserve_rate_limit_slot!
-⋮----
-def release_rate_limit_slot!
-⋮----
-def release_submission_markers!
-⋮----
-private
-⋮----
-def verify_rendered_at
-⋮----
-def spam(reason)
-</file>
-
 <file path="app/controllers/contact_forms_controller.rb">
 class ContactFormsController < ApplicationController
 before_action :set_property, only: [:viewing_schedule, :property_inquiry]
@@ -16937,6 +16995,126 @@ def skip?(step)
 def accept(step, value, manual: false)
 ⋮----
 def finish
+</file>
+
+<file path="app/services/contact_form_spam_guard.rb">
+class ContactFormSpamGuard
+⋮----
+MIN_FILL_SECONDS = 3
+⋮----
+HONEYPOT_PARAM = :contact_code
+⋮----
+ALERT_THRESHOLD = 10
+⋮----
+REASONS = %w[honeypot no_render_timestamp too_fast spam_ip spam_contact].freeze
+⋮----
+IP_HIT_REASONS = %w[no_render_timestamp too_fast].freeze
+⋮----
+Result = Struct.new(:spam, :suspicious, :reason, keyword_init: true)
+⋮----
+def rendered_at_token(now = Time.current)
+⋮----
+def verify_rendered_at_token(token)
+⋮----
+def form_csrf_token(binding)
+⋮----
+def verify_form_csrf_token(token, binding)
+⋮----
+def record(reason:, ip:, ua:)
+⋮----
+def counter_key(reason)
+⋮----
+def alert_key(reason)
+⋮----
+def sanitize_user_agent(ua)
+⋮----
+private
+⋮----
+def verifier(purpose = 'contact_form_rendered_at')
+⋮----
+def increment_counter(reason)
+⋮----
+def log_alert(reason, count)
+⋮----
+def mark_alert_fired(reason)
+⋮----
+def initialize(honeypot:, rendered_at:, ip: nil, email: nil, phone: nil, visitor_token: nil, now: Time.current)
+⋮----
+def call
+⋮----
+private
+⋮----
+def spam(reason)
+⋮----
+def suspicious(reason)
+</file>
+
+<file path="app/services/public_form_spam_gate.rb">
+class PublicFormSpamGate
+⋮----
+MIN_FILL_SECONDS = 3
+⋮----
+IDEMPOTENCY_WINDOW = 15.minutes
+⋮----
+DEFAULT_RATE_LIMIT_PER_HOUR = 3
+⋮----
+ALERT_THRESHOLD = 10
+⋮----
+DROP_REASONS = %w[honeypot spam_ip spam_contact no_render_timestamp too_fast rate_limit duplicate].freeze
+⋮----
+IP_HIT_REASONS = %w[rate_limit duplicate too_fast no_render_timestamp].freeze
+⋮----
+HONEYPOT_PARAM = ContactFormSpamGuard::HONEYPOT_PARAM
+⋮----
+Result = Struct.new(:spam, :suspicious, :reason, keyword_init: true)
+⋮----
+def rendered_at_token(now = Time.current)
+⋮----
+def verify_rendered_at_token(token)
+⋮----
+def duplicate_submit?(form, visitor_token)
+⋮----
+def rate_limit_key(form, ip)
+⋮----
+def counter_key(form, reason)
+⋮----
+def alert_key(form, reason)
+⋮----
+def idempotency_key(form, visitor_token)
+⋮----
+def record(form:, reason:, ip:, ua:)
+⋮----
+private
+⋮----
+def mark_alert_fired(form, reason)
+⋮----
+attr_reader :reason
+⋮----
+def initialize(form:, honeypot:, rendered_at:, ip:, visitor_token:,
+⋮----
+def call
+⋮----
+def spam?
+⋮----
+def suspicious?
+⋮----
+def record(ua:)
+⋮----
+def release_idempotency_marker!
+⋮----
+def reserve_rate_limit_slot!
+⋮----
+def release_rate_limit_slot!
+⋮----
+def release_submission_markers!
+⋮----
+private
+⋮----
+def contact_blocked?
+⋮----
+def verify_rendered_at
+⋮----
+def spam(reason)
 </file>
 
 <file path="Gemfile">
@@ -17401,33 +17579,6 @@ def button(text, callback_data)
 def escape(text)
 </file>
 
-<file path="app/services/telegram/inbound_processor.rb">
-class InboundProcessor
-def initialize(payload)
-⋮----
-def call
-⋮----
-def serialize(m)
-⋮----
-def log_and_ignore(reason)
-⋮----
-def bare_start?(msg)
-⋮----
-def client_photo_intake?(msg)
-⋮----
-def workbot_photo_text_continuation(msg)
-⋮----
-def workbot_wizard_non_text(msg)
-⋮----
-def notify_wizard_expired(tg_user)
-⋮----
-WIZARD_EXPECTS = {
-⋮----
-def attachment_kind(msg)
-⋮----
-def workbot_wizard_text(msg)
-</file>
-
 <file path="app/services/telegram/work_bot/wizard/crm_lead_card_flow.rb">
 module Telegram
 module WorkBot
@@ -17477,6 +17628,33 @@ def prefill
 SUMMARY_KEYS = %w[action object_type].freeze
 ⋮----
 def from_summary(summary)
+</file>
+
+<file path="app/services/telegram/inbound_processor.rb">
+class InboundProcessor
+def initialize(payload)
+⋮----
+def call
+⋮----
+def serialize(m)
+⋮----
+def log_and_ignore(reason)
+⋮----
+def bare_start?(msg)
+⋮----
+def client_photo_intake?(msg)
+⋮----
+def workbot_photo_text_continuation(msg)
+⋮----
+def workbot_wizard_non_text(msg)
+⋮----
+def notify_wizard_expired(tg_user)
+⋮----
+WIZARD_EXPECTS = {
+⋮----
+def attachment_kind(msg)
+⋮----
+def workbot_wizard_text(msg)
 </file>
 
 <file path="app/services/telegram/work_bot/wizard/engine.rb">
