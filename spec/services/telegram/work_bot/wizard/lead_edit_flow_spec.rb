@@ -138,6 +138,25 @@ RSpec.describe Telegram::WorkBot::Wizard::LeadEditFlow do
     expect(last_text).to include('не найден')
   end
 
+  # Issue #281 — гонка: soft-delete приземляется в окне между find_by в finish
+  # и update!. Перепроверка под with_lock обязана увидеть deleted_at и отказать
+  # без сохранения и без перерисовки карточки.
+  it 'soft-delete между вводом значения и finish — metadata не сохраняется' do
+    tap_callback("wiz:s:lead_edit:#{lead.id}")
+    press('👤 Имя')
+
+    allow(::LeadEvent).to receive(:find_by).and_wrap_original do |original, *args|
+      original.call(*args).tap { |found| found&.update!(deleted_at: Time.current) }
+    end
+
+    say('Анна Сергеевна')
+
+    expect(last_text).to include('не найден (или удалён)', 'ничего не изменено')
+    expect(last_text).not_to include('обновлено')
+    expect(::LeadEvent.unscoped.find(lead.id).metadata['name']).to eq('Анна Смирнова')
+    expect(Telegram::WorkBot::LeadAnnouncer).not_to have_received(:refresh!)
+  end
+
   it 'агент без прав manager — отказ до первого вопроса' do
     tap_callback("wiz:s:lead_edit:#{lead.id}", user: agent)
 

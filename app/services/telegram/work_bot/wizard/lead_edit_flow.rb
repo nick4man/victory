@@ -78,15 +78,29 @@ module Telegram
 
         def finish
           # Между вводом и финалом лид могли удалить или пометить probe —
-          # перепроверяем, как CloseFlow перепроверяет закрытие.
+          # перепроверка и сохранение идут под блокировкой строки (паттерн
+          # SpamCallback/LeadAssignment, issue #281): иначе параллельный
+          # soft-delete успевал бы между find_by и update!, и карточка
+          # перерисовывалась бы уже для удалённого лида.
           current = ::LeadEvent.find_by(id: ctx['lead'])
           return { text: '⚠️ Лид не найден (или удалён) — ничего не изменено.' } unless current
-          return { text: "🧪 Лид ##{current.id} — тестовый (probe). Редактирование недоступно." } if current.staff_test?
 
-          field = ctx['field']
-          current.update!(metadata: current.metadata.merge(field => ctx['value']))
+          reject = nil
+          current.with_lock do
+            current.reload
+            if current.deleted_at?
+              reject = '⚠️ Лид не найден (или удалён) — ничего не изменено.'
+            elsif current.staff_test?
+              reject = "🧪 Лид ##{current.id} — тестовый (probe). Редактирование недоступно."
+            else
+              current.update!(metadata: current.metadata.merge(ctx['field'] => ctx['value']))
+            end
+          end
+          return { text: reject } if reject
+
           # Якорная карточка в топике показывает имя/телефон — перерисовываем
           # той же механикой, что /stage и /assign (refresh! сам гасит ошибки).
+          # Сеть — вне лока (issue #290).
           LeadAnnouncer.refresh!(current, client: client)
 
           # Карточка перерисовывается с тем же origin, с которого пришли:
@@ -94,7 +108,7 @@ module Telegram
           # списка — без зафиксированного контекста «Назад» ушёл бы на
           # пересчитанную (неверную) страницу (ревью #280).
           card = DashboardLeadCard.new(lead: current, origin: return_origin).call
-          { text: "✅ Лид ##{current.id}: #{field_label(field)} — обновлено.\n\n#{card.text}",
+          { text: "✅ Лид ##{current.id}: #{field_label(ctx['field'])} — обновлено.\n\n#{card.text}",
             keyboard: card.keyboard[:inline_keyboard] }
         end
 
