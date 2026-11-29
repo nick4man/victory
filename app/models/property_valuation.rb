@@ -262,6 +262,9 @@ class PropertyValuation < ApplicationRecord
         budget:  estimated_price_formatted,
         valuation_id: id,
         test:    test?,
+        # Signed-cookie посетителя (issue #290) — колонка заполняется формой
+        # и чатовым тулом оценки; дальше SiteSource кладёт её в metadata лида.
+        visitor_token: visitor_token,
         summary: "Запрос оценки: #{address}, #{total_area} м²#{", #{rooms}-комн" if rooms.present?}"
       }
     )

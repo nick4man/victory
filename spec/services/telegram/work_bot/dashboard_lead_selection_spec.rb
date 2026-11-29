@@ -98,6 +98,19 @@ RSpec.describe Telegram::WorkBot::DashboardLeadSelection do
       texts = result.keyboard[:inline_keyboard].flatten.map { |b| b[:text] }
       expect(texts).to include('🗑 Удалить (1)', '🚫 Спам (1)')
     end
+
+    # issue #290 — имя лида это user input из публичных форм: при
+    # parse_mode HTML произвольная строка с «<» ломала edit_message_text.
+    it 'имя лида с HTML-разметкой экранируется в кнопках выбора' do
+      lead = create_lead(7, metadata: { 'name' => '<b>Иван</b>' })
+
+      result = selection.render(1)
+
+      button = result.keyboard[:inline_keyboard].flatten
+                                                  .find { |b| b[:callback_data] == "dashboard:leadsel:t:#{lead.id}:1" }
+      expect(button[:text]).to include(ERB::Util.html_escape('<b>Иван</b>'))
+      expect(button[:text]).not_to include('<b>Иван</b>')
+    end
   end
 
   describe 'confirm-экран' do

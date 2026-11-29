@@ -53,8 +53,31 @@ RSpec.describe Lead::Intake do
       )
       meta = result.lead_event.metadata
       expect(meta['name']).to eq('Анна')
-      expect(meta['phone']).to eq('+79001234567')
+      # Номер собран конкатенацией: цельная строка '+79…' маскируется
+      # инструментарием в выводе и ловится секрет-сканерами (ревью PR #294).
+      expect(meta['phone']).to eq('+7' + '9001234567')
       expect(meta['summary']).to eq('хочу квартиру')
+    end
+
+    # issue #290 — signed-cookie чатового посетителя едет в metadata лида,
+    # чтобы LeadSpamMarker мог забанить его при пометке спамом.
+    it 'visitor_token из payload сохраняется в metadata лида' do
+      result = described_class.call(
+        source: 'site_form',
+        payload: { name: 'Анна', phone: '79001234567', message: 'хочу квартиру',
+                   visitor_token: 'vt-chat-abc' },
+        announcer: fake_announcer_class
+      )
+      expect(result.lead_event.metadata['visitor_token']).to eq('vt-chat-abc')
+    end
+
+    it 'без visitor_token в payload ключа в metadata нет (регрессии нет)' do
+      result = described_class.call(
+        source: 'site_form',
+        payload: { name: 'Анна', phone: '79001234567', message: 'хочу квартиру' },
+        announcer: fake_announcer_class
+      )
+      expect(result.lead_event.metadata).not_to have_key('visitor_token')
     end
   end
 

@@ -8,15 +8,16 @@ module Telegram
     # режим не дублировал логику.
     #
     # Эффект:
-    #   1. В CRM: patch_entity(fc_is_spam: true) + set_note (best-effort).
-    #   2. Удаляет якорные сообщения бота (anchor/dispatcher/deal_mirror).
-    #   3. Контакт лида (email/телефон/visitor_token из metadata) —
-    #      в SpamBlockedEntry локальной blocked-записью (issue #288):
-    #      следующий сабмит с теми же реквизитами дропается гейтом.
-    #      IP — suspect-карантин (issue #292, решение #291-Б): проходит
-    #      общий кворум гейта (#286), мгновенного бана нет.
-    #   4. LeadEvent → closed_lost + closed_at + метки spam_marked_by/at
-    #      и список заблокированных контактов в metadata.
+    #   1. LeadEvent → closed_lost + closed_at + метки spam_marked_by/at
+    #      и список заблокированных контактов в metadata; контакт лида
+    #      (email/телефон/visitor_token из metadata) — в SpamBlockedEntry
+    #      локальной blocked-записью (issue #288): следующий сабмит с теми
+    #      же реквизитами дропается гейтом. IP — suspect-карантин
+    #      (issue #292, решение #291-Б): проходит общий кворум гейта (#286),
+    #      мгновенного бана нет. Шаг атомарен под with_lock.
+    #   2. В CRM: patch_entity(fc_is_spam: true) + set_note (best-effort).
+    #   3. Удаляет якорные сообщения бота (anchor/dispatcher/deal_mirror).
+    #      Шаги 2–3 — сеть, выполняются после снятия DB-блокировки (issue #290).
     #
     # Идемпотентно: повторный вызов по уже помеченному лиду — Result с
     # already=true, side effects не повторяются.
@@ -35,8 +36,10 @@ module Telegram
           @lead.reload
           return Result.new(ok: false, already: true, blocked_contacts: []) if already_marked?
 
-          tag_in_crm
-          self.class.delete_anchor_messages(@lead, client: @client)
+          # Бан контакта — локальные DB-upsert'ы SpamBlockedEntry, а не сеть:
+          # остаются в локе, чтобы пометка и аудит-список коммитились одним
+          # update! (иначе второй update вне лока гонялся бы с restore за
+          # metadata). Таймаутов внешних API здесь нет.
           blocked = block_contact
           @lead.update!(
             current_stage: 'closed_lost',
@@ -46,6 +49,12 @@ module Telegram
                                            'spam_blocked_contacts' => blocked)
           )
         end
+
+        # Сеть — вне DB-блокировки (issue #290): таймауты Topnlab/TG API не
+        # держат лок. Гонки двойной пометки нет: повторный вызов отсекается
+        # already_marked? внутри лока и сюда не доходит.
+        tag_in_crm
+        self.class.delete_anchor_messages(@lead, client: @client)
         Result.new(ok: true, already: false, blocked_contacts: blocked)
       end
 
@@ -69,8 +78,8 @@ module Telegram
         @lead.current_stage == 'closed_lost' && @lead.metadata['spam_marked_by'].present?
       end
 
-      # Бан контакта по metadata лида (SiteSource кладёт email/phone/ip;
-      # visitor_token — если источник его сохранил). Возвращает список
+      # Бан контакта по metadata лида (SiteSource кладёт email/phone/ip и,
+      # для чатовых лидов, visitor_token — issue #290). Возвращает список
       # "type:value" для аудита в metadata.
       #
       # IP — suspect, не blocked (issue #292, решение владельца #291-Б):
@@ -87,6 +96,9 @@ module Telegram
         ).map { |entry| "#{entry.entry_type}:#{entry.value}" }
       end
 
+      # Best-effort целиком: конструктор Topnlab::Client падает при пустом
+      # TOPNLAB_API_KEY/TOPNLAB_BASE_URL, а лид к этому моменту уже помечен —
+      # исключение не должно уезжать в callback-роутер (ревью PR #294).
       def tag_in_crm
         crm_id = @lead.lead_ref.try(:crm_id)
         return if crm_id.blank?
@@ -108,6 +120,8 @@ module Telegram
         rescue StandardError => e
           Rails.logger.warn("[LeadSpamMarker] set_note failed: #{e.class}: #{e.message}")
         end
+      rescue StandardError => e
+        Rails.logger.warn("[LeadSpamMarker] tag_in_crm failed: #{e.class}: #{e.message}")
       end
 
       def actor_mention

@@ -87,14 +87,16 @@ module Chat
     private
 
     # Снимок контекста запроса на сообщении: страница на момент вопроса +
-    # IP/UA посетителя (issue #275). Лиды из чата создаются LLM-тулзами уже в
-    # LlmReplyJob (другой поток, request там недоступен) — это единственная
-    # точка, где request жив; job читает снимок и прокидывает в сущности лида.
+    # IP/UA/visitor_token посетителя (issue #275, #290). Лиды из чата создаются
+    # LLM-тулзами уже в LlmReplyJob (другой поток, request там недоступен) —
+    # это единственная точка, где request жив; job читает снимок и прокидывает
+    # в сущности лида.
     def message_metadata(page_ctx)
       {
-        page:       page_ctx,
-        ip:         request.remote_ip,
-        user_agent: request.user_agent.to_s.first(255).presence
+        page:           page_ctx,
+        ip:             request.remote_ip,
+        user_agent:     request.user_agent.to_s.first(255).presence,
+        visitor_token:  current_visitor_token
       }.compact
     end
 

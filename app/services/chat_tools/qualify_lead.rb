@@ -328,6 +328,9 @@ module ChatTools
           summary:                   reasoning,
           service_type:              service_type, # LeadAnnouncer renders badge
           property_valuation_token:  args[:valuation_token].to_s.strip.presence,
+          # Signed-cookie посетителя (issue #290) — в metadata лида, чтобы
+          # пометка спамом могла забанить его end-to-end.
+          visitor_token:             Thread.current[:lead_visitor_token].presence,
           test:                      test_mode ? true : nil
         }.compact
       )

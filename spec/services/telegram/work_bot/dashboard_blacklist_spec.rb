@@ -100,4 +100,51 @@ RSpec.describe Telegram::WorkBot::DashboardBlacklist do
       expect(described_class.new.remove(999_999, actor: manager, page: 1).text).to include('не найдена')
     end
   end
+
+  # issue #290 — entry.value это user input из публичных форм: при
+  # parse_mode HTML произвольная строка с «<» ломала edit_message_text.
+  describe 'HTML-эскейпинг значений (issue #290)' do
+    it 'entry.value с разметкой экранируется в тексте и кнопках всех экранов' do
+      entry = create_entry(value: '<b>x</b>@mail.ru')
+      escaped = ERB::Util.html_escape('<b>x</b>@mail.ru')
+
+      results = [
+        described_class.new.call,
+        described_class.new.confirm_remove(entry.id, 1),
+        described_class.new.remove(entry.id, actor: manager, page: 1)
+      ]
+
+      results.each do |result|
+        payload = result.text + result.keyboard[:inline_keyboard].flatten.map { |b| b[:text] }.join
+        expect(payload).not_to include('<b>x</b>@mail.ru')
+        expect(payload).to include(escaped)
+      end
+    end
+
+    it 'длинное значение в кнопке укорачивается до экранирования — без битых сущностей' do
+      create_entry(value: "<#{'x' * 100}")
+
+      result = described_class.new.call
+      button = result.keyboard[:inline_keyboard].flatten.find { |b| b[:callback_data].include?('blacklist:del') }
+
+      expect(button[:text]).not_to match(/&[a-z]*\z/) # обрезанной сущности нет
+      expect(button[:text]).not_to include('<')
+    end
+  end
+
+  # issue #290 — PII (email/телефон) в info-лог не пишем: type + digest.
+  describe 'лог снятия бана без PII (issue #290)' do
+    it 'info-лог содержит type+digest и не содержит контакт в открытом виде' do
+      entry = create_entry(value: 'spam-contact@mail.ru')
+      logged = []
+      allow(Rails.logger).to receive(:info) { |message| logged << message }
+
+      described_class.new.remove(entry.id, actor: manager, page: 1)
+
+      line = logged.grep(/DashboardBlacklist/).sole
+      expect(line).to include('email:', SpamBlockedEntry.digest_for('spam-contact@mail.ru').first(8),
+                              'unblocked by @oks')
+      expect(line).not_to include('spam-contact@mail.ru')
+    end
+  end
 end
