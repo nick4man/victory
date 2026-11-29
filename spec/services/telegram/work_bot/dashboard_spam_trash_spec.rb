@@ -111,4 +111,52 @@ RSpec.describe Telegram::WorkBot::DashboardSpamTrash do
       expect(LeadEvent.unscoped.find(lead.id).deleted_at).to be_present
     end
   end
+
+  # issue #292 (решение #291-Б): восстановление спам-помеченного лида
+  # откатывает CRM-тег fc_is_spam (best-effort, по образцу tag_in_crm).
+  describe 'откат fc_is_spam в Topnlab' do
+    it 'спам-помеченный лид: patch_entity(fc_is_spam: false) и локальное переоткрытие' do
+      lead = create_lead('Спамный', spam: true)
+      lead.lead_ref.update_column(:crm_id, '4242')
+      topnlab = instance_double(Topnlab::Client, patch_entity: true)
+      allow(Topnlab::Client).to receive(:new).and_return(topnlab)
+
+      described_class.new.restore(lead.id, actor: manager, page: 1)
+
+      expect(topnlab).to have_received(:patch_entity)
+        .with(id: 4242, type: 'order', fields: { fc_is_spam: false })
+      expect(lead.reload.current_stage).to eq('new')
+    end
+
+    it 'soft-deleted лид без спам-пометки в CRM не ходит' do
+      lead = create_lead('Удалённый', deleted: true)
+
+      expect(Topnlab::Client).not_to receive(:new)
+      described_class.new.restore(lead.id, actor: manager, page: 1)
+    end
+
+    it 'спам-лид без crm_id в CRM не ходит' do
+      create_lead('Спамный', spam: true)
+
+      expect(Topnlab::Client).not_to receive(:new)
+      described_class.new.restore(LeadEvent.unscoped.last.id, actor: manager, page: 1)
+    end
+
+    it 'отказ Topnlab не роняет восстановление: лид возвращён локально + warn в лог' do
+      lead = create_lead('Спамный', spam: true)
+      lead.lead_ref.update_column(:crm_id, '4242')
+      topnlab = instance_double(Topnlab::Client)
+      allow(Topnlab::Client).to receive(:new).and_return(topnlab)
+      allow(topnlab).to receive(:patch_entity).and_raise(Topnlab::Client::Error, 'CRM 500')
+      allow(Rails.logger).to receive(:warn)
+
+      result = described_class.new.restore(lead.id, actor: manager, page: 1)
+
+      expect(result.text).to include("Лид ##{lead.id} восстановлен")
+      lead.reload
+      expect(lead.current_stage).to eq('new')
+      expect(lead.metadata['spam_marked_by']).to be_nil
+      expect(Rails.logger).to have_received(:warn).with(/patch_entity\(fc_is_spam: false\) failed/)
+    end
+  end
 end

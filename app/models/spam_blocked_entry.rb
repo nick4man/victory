@@ -82,20 +82,35 @@ class SpamBlockedEntry < ApplicationRecord
 
   # Бан контакта лида при пометке спамом (issue #288): каждый известный
   # идентификатор (email/телефон/visitor_token) — отдельная локальная
-  # blocked-запись; IP уходит через block_locally! (entry_type ip).
-  # Возвращает массив созданных/обновлённых записей (для аудита в metadata
-  # лида). Пустой вход — пустой массив, ошибкой не считается.
-  def self.block_contact_locally!(email: nil, phone: nil, visitor_token: nil, ip: nil)
+  # blocked-запись. IP уходит через block_locally! (entry_type ip) со
+  # статусом ip_status: пометка спамом передаёт :suspect (issue #292,
+  # решение #291-Б) — адрес — не человек, а идентификаторы уникальны за
+  # CGNAT, им мгновенный бан безопасен. Возвращает массив
+  # созданных/обновлённых записей (для аудита в metadata лида). Пустой
+  # вход — пустой массив, ошибкой не считается.
+  def self.block_contact_locally!(email: nil, phone: nil, visitor_token: nil, ip: nil, ip_status: :blocked)
     entries = []
     entries << upsert_local_entry(:email, normalize_contact_email(email), :blocked) if normalize_contact_email(email)
     entries << upsert_local_entry(:phone, normalize_contact_phone(phone), :blocked) if normalize_contact_phone(phone)
     token = visitor_token.to_s.strip.presence
     entries << upsert_local_entry(:visitor_token, token, :blocked) if token
     if ip.present? && ip_literal?(ip)
-      result = block_locally!(ip)
-      entries << result[:value] if result[:ok]
+      entry = block_ip_contact_locally(ip, ip_status)
+      entries << entry if entry
     end
     entries
+  end
+
+  # IP-ветка block_contact_locally!. Карантинная пометка (suspect) не
+  # понижает активный бан адреса (автоблок гейта #286, фид, ручной): иначе
+  # повторная пометка лида спамом снимала бы блок с флудящего адреса.
+  # Запись в этом случае всё равно возвращается — для аудита в metadata.
+  def self.block_ip_contact_locally(ip, status)
+    existing = unscoped.find_by(entry_type: :ip, value_digest: digest_for(ip.to_s.strip))
+    return existing if existing&.status_blocked? && !existing.deleted_at? && status.to_s == 'suspect'
+
+    result = block_locally!(ip, status: status)
+    result[:ok] ? result[:value] : nil
   end
 
   # Каноническая форма email для ключа блэклиста.

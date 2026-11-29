@@ -132,6 +132,8 @@ RSpec.describe Telegram::WorkBot::Callbacks::SpamCallback do
 
   # issue #288 — пометка спамом банит контакт лида: следующий сабмит с тех
   # же реквизитов дропается антиспам-гейтом до диспетчерской.
+  # issue #292 (решение #291-Б) — IP уходит в suspect-карантин, не blocked:
+  # адрес — не человек, его добивает до блока общий кворум гейта (#286).
   describe 'бан контакта в SpamBlockedEntry (issue #288)' do
     before do
       lead.update!(metadata: lead.metadata.merge(
@@ -139,12 +141,13 @@ RSpec.describe Telegram::WorkBot::Callbacks::SpamCallback do
       ))
     end
 
-    it 'пишет email/phone/IP локальными blocked-записями' do
+    it 'пишет email/phone blocked-записями, а IP — suspect-карантином' do
       run
 
       entries = SpamBlockedEntry.where(source: 'local')
       expect(entries.map(&:entry_type)).to contain_exactly('email', 'phone', 'ip')
-      expect(entries).to all(be_status_blocked)
+      expect(entries.select(&:entry_type_ip?)).to all(be_status_suspect)
+      expect(entries.reject(&:entry_type_ip?)).to all(be_status_blocked)
     end
 
     it 'контакт из metadata матчится гейтом в канонической форме' do
@@ -152,7 +155,13 @@ RSpec.describe Telegram::WorkBot::Callbacks::SpamCallback do
 
       expect(SpamBlockedEntry.contact_blocked?(email: 'spammer@example.com')).to be true
       expect(SpamBlockedEntry.contact_blocked?(phone: '89001234567')).to be true
-      expect(SpamBlockedEntry.ip_blocked?('203.0.113.77')).to be true
+    end
+
+    it 'IP в карантине гейтом пока не блокируется — ждёт кворума (#286)' do
+      run
+
+      expect(SpamBlockedEntry.ip_blocked?('203.0.113.77')).to be false
+      expect(SpamBlockedEntry.find_by(entry_type: :ip, value: '203.0.113.77')).to be_status_suspect
     end
 
     it 'заблокированные контакты фиксируются в metadata лида для аудита' do
