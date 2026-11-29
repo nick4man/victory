@@ -23,9 +23,16 @@ class SpamBlockedEntry < ApplicationRecord
   IP_GATE_WINDOW = 1.hour
 
   # entry_type: domain — домен (блок любого пути) | url — полный host+path | ip — адрес/подсеть
+  #   | email / phone / visitor_token — контактные идентификаторы лида (issue #288):
+  #   пометка лида спамом в work-боте банит контакт, чтобы следующий сабмит
+  #   с теми же реквизитами дропался гейтом до диспетчерской.
   # status: suspect — карантин (учёт hits) | blocked — блок
-  enum :entry_type, { domain: 'domain', url: 'url', ip: 'ip' }, prefix: true
+  enum :entry_type, { domain: 'domain', url: 'url', ip: 'ip',
+                      email: 'email', phone: 'phone', visitor_token: 'visitor_token' }, prefix: true
   enum :status, { suspect: 'suspect', blocked: 'blocked' }, prefix: true
+
+  # Контактные типы — только локальные записи (фиды их не поставляют).
+  CONTACT_ENTRY_TYPES = %w[email phone visitor_token].freeze
 
   default_scope { not_deleted }
   scope :not_deleted, -> { where(deleted_at: nil) }
@@ -55,6 +62,57 @@ class SpamBlockedEntry < ApplicationRecord
     cidrs.any? { |cidr| IPAddr.new(cidr).include?(addr) }
   rescue IPAddr::InvalidAddressError
     false
+  end
+
+  # Проверка контактных идентификаторов по блэклисту (issue #288): email,
+  # телефон и visitor_token сабмита сверяются с локальными blocked-записями.
+  # Нормализация обязана совпадать с block_contact_locally! — иначе запись и
+  # проверка разойдутся в ключах (тот же принцип, что у SpamUrls для доменов).
+  def self.contact_blocked?(email: nil, phone: nil, visitor_token: nil)
+    checks = []
+    checks << [:email, normalize_contact_email(email)] if normalize_contact_email(email)
+    checks << [:phone, normalize_contact_phone(phone)] if normalize_contact_phone(phone)
+    token = visitor_token.to_s.strip.presence
+    checks << [:visitor_token, token] if token
+
+    checks.any? do |entry_type, value|
+      status_blocked.where(entry_type: entry_type, value_digest: digest_for(value)).exists?
+    end
+  end
+
+  # Бан контакта лида при пометке спамом (issue #288): каждый известный
+  # идентификатор (email/телефон/visitor_token) — отдельная локальная
+  # blocked-запись; IP уходит через block_locally! (entry_type ip).
+  # Возвращает массив созданных/обновлённых записей (для аудита в metadata
+  # лида). Пустой вход — пустой массив, ошибкой не считается.
+  def self.block_contact_locally!(email: nil, phone: nil, visitor_token: nil, ip: nil)
+    entries = []
+    entries << upsert_local_entry(:email, normalize_contact_email(email), :blocked) if normalize_contact_email(email)
+    entries << upsert_local_entry(:phone, normalize_contact_phone(phone), :blocked) if normalize_contact_phone(phone)
+    token = visitor_token.to_s.strip.presence
+    entries << upsert_local_entry(:visitor_token, token, :blocked) if token
+    if ip.present? && ip_literal?(ip)
+      result = block_locally!(ip)
+      entries << result[:value] if result[:ok]
+    end
+    entries
+  end
+
+  # Каноническая форма email для ключа блэклиста.
+  def self.normalize_contact_email(value)
+    value.to_s.strip.downcase.presence
+  end
+
+  # Каноническая форма телефона: только цифры с кодом страны (8... → 7...),
+  # как normalize_phone в Lead::Intake::SiteSource — запись из metadata лида
+  # и проверка сабмита обязаны встречаться на одном ключе. Мусор короче
+  # 10 цифр ключом не становится.
+  def self.normalize_contact_phone(value)
+    digits = value.to_s.gsub(/\D/, '')
+    return nil if digits.length < 10
+
+    digits = "7#{digits[1..]}" if digits.start_with?('8') && digits.length == 11
+    digits
   end
 
   # Приоритеты: url-level blocked бьёт всегда (точный путь, даже на белом

@@ -315,4 +315,109 @@ RSpec.describe Telegram::WorkBot::Callbacks::DashboardDrillCallback do
       )
     end
   end
+
+  # issue #288 — массовый выбор, спам-корзина, блэклист.
+  describe 'leadsel (массовый выбор)' do
+    around do |example|
+      original_cache = Rails.cache
+      Rails.cache = ActiveSupport::Cache::MemoryStore.new
+      example.run
+      Rails.cache = original_cache
+    end
+
+    let!(:leads) do
+      Array.new(3) do |i|
+        LeadEvent.create!(lead_ref: create(:inquiry), source: 'site_form', current_stage: 'new',
+                          anchor_topic_key: 'dispatcher', tg_chat_id: -1_002_000_000_000,
+                          anchor_message_id: 70_000 + i, dispatcher_message_id: 71_000 + i,
+                          metadata: { 'name' => "Клиент #{i}" })
+      end
+    end
+
+    before { allow(tg_client).to receive(:delete_message).and_return(true) }
+
+    it 'рендерит страницу выбора с toggle-кнопками' do
+      invoke('dashboard:leadsel:p:1', %w[leadsel p 1])
+      expect(tg_client).to have_received(:edit_message_text).with(
+        a_string_matching(/Выбор лидов.*Отмечено/m),
+        hash_including(reply_markup: a_hash_including(:inline_keyboard))
+      )
+    end
+
+    it 'del без выбранных — предупреждение, без confirm' do
+      invoke('dashboard:leadsel:del:1', %w[leadsel del 1])
+      expect(tg_client).to have_received(:edit_message_text).with(
+        a_string_matching(/Ничего не выбрано/), any_args
+      )
+      expect(LeadEvent.count).to eq(3)
+    end
+
+    it 'del → confirm → yes: soft-delete выбранных + удаление якорей' do
+      invoke('dashboard:leadsel:all:1', %w[leadsel all 1])
+      invoke('dashboard:leadsel:del:1', %w[leadsel del 1])
+      expect(tg_client).to have_received(:edit_message_text).with(
+        a_string_matching(/Удалить выбранные лиды \(3\)\?/),
+        hash_including(reply_markup: a_hash_including(:inline_keyboard))
+      )
+
+      invoke('dashboard:leadsel:del:1:yes', %w[leadsel del 1 yes])
+      expect(LeadEvent.count).to eq(0)
+      expect(LeadEvent.unscoped.where.not(deleted_at: nil).count).to eq(3)
+      expect(tg_client).to have_received(:delete_message)
+        .with(hash_including(chat_id: -1_002_000_000_000, message_id: 70_000)).at_least(:once)
+    end
+
+    it 'spam → yes: closed_lost + бан контакта в SpamBlockedEntry' do
+      leads.first.update!(metadata: leads.first.metadata.merge('email' => 'spam@example.com'))
+      invoke('dashboard:leadsel:all:1', %w[leadsel all 1])
+      invoke('dashboard:leadsel:spam:1:yes', %w[leadsel spam 1 yes])
+
+      expect(LeadEvent.open.real.count).to eq(0)
+      expect(LeadEvent.where(current_stage: 'closed_lost').count).to eq(3)
+      expect(SpamBlockedEntry.entry_type_email.where(value: 'spam@example.com')).to exist
+    end
+  end
+
+  describe 'drill:spam (корзина)' do
+    it 'рендерит корзину soft-deleted лидов' do
+      LeadEvent.create!(lead_ref: create(:inquiry), source: 'site_form', current_stage: 'new',
+                        anchor_topic_key: 'dispatcher', tg_chat_id: -1_002_000_000_000,
+                        deleted_at: Time.current, metadata: { 'name' => 'Удалённый' })
+      invoke('dashboard:drill:spam', %w[drill spam])
+      expect(tg_client).to have_received(:edit_message_text).with(
+        a_string_matching(/Спам-корзина.*Лидов в корзине: <b>1<\/b>/m),
+        hash_including(reply_markup: a_hash_including(:inline_keyboard))
+      )
+    end
+
+    it 'spam:restore:<id>:<page> возвращает лид в выборки' do
+      lead = LeadEvent.create!(lead_ref: create(:inquiry), source: 'site_form', current_stage: 'new',
+                               anchor_topic_key: 'dispatcher', tg_chat_id: -1_002_000_000_000,
+                               deleted_at: Time.current)
+      invoke("dashboard:spam:restore:#{lead.id}:1", ['spam', 'restore', lead.id.to_s, '1'])
+      expect(LeadEvent.find_by(id: lead.id)).to eq(lead)
+    end
+  end
+
+  describe 'drill:blacklist' do
+    it 'рендерит блэклист-раздел' do
+      SpamBlockedEntry.create!(entry_type: :email, value: 'spam@example.com', source: 'local')
+      invoke('dashboard:drill:blacklist', %w[drill blacklist])
+      expect(tg_client).to have_received(:edit_message_text).with(
+        a_string_matching(/Блэклист.*Локальных записей: <b>1<\/b>/m),
+        hash_including(reply_markup: a_hash_including(:inline_keyboard))
+      )
+    end
+
+    it 'blacklist:del:<id>:<page> → yes снимает бан (soft-delete записи)' do
+      entry = SpamBlockedEntry.create!(entry_type: :email, value: 'spam@example.com', source: 'local')
+      invoke("dashboard:blacklist:del:#{entry.id}:1", ['blacklist', 'del', entry.id.to_s, '1'])
+      expect(tg_client).to have_received(:edit_message_text).with(
+        a_string_matching(/Снять бан с записи\?/), any_args
+      )
+
+      invoke("dashboard:blacklist:del:#{entry.id}:1:yes", ['blacklist', 'del', entry.id.to_s, '1', 'yes'])
+      expect(SpamBlockedEntry.unscoped.find(entry.id).deleted_at).to be_present
+    end
+  end
 end

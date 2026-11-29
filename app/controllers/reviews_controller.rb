@@ -78,7 +78,9 @@ class ReviewsController < ApplicationController
       honeypot:      params[PublicFormSpamGate::HONEYPOT_PARAM],
       rendered_at:   params[:rendered_at_token],
       ip:            request.remote_ip,
-      visitor_token: current_visitor_token
+      visitor_token: current_visitor_token,
+      # #288: email автора сверяется с блэклистом (бан пометкой спамом).
+      email:         params.dig(:review, :author_email)
     )
   end
 end
