@@ -22,7 +22,6 @@ module Telegram
       Result = Struct.new(:text, :keyboard, keyword_init: true)
 
       TTL = 1.hour
-      ACTIONS = %w[del spam].freeze
 
       def initialize(tg_user:, client: Telegram::Client.new)
         @tg_user = tg_user
@@ -171,11 +170,14 @@ module Telegram
 
       # Кнопка-toggle несёт текущую страницу: перерендер после тапа
       # остаётся на ней же (сортировка списка детерминирована).
+      # Имя лида — user input из публичных форм: укорачиваем сырое и
+      # экранируем (issue #290) — произвольная строка с «<» ломает payload
+      # при parse_mode HTML, а обрезанная HTML-сущность — тоже.
       def toggle_rows(leads, selected, page)
         leads.map do |lead|
-          name = (lead.metadata || {})['name'].presence || "Лид ##{lead.id}"
+          name = ERB::Util.html_escape(((lead.metadata || {})['name'].presence || "Лид ##{lead.id}").truncate(45))
           mark = selected.include?(lead.id) ? '✅' : '⬜'
-          [{ text: "#{mark} #{name} (##{lead.id})".truncate(60),
+          [{ text: "#{mark} #{name} (##{lead.id})",
              callback_data: "dashboard:leadsel:t:#{lead.id}:#{page}" }]
         end
       end

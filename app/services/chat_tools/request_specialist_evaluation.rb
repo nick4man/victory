@@ -107,6 +107,9 @@ module ChatTools
           service_type: 'express',
           property_valuation_token: pv&.token,
           similar_valuations:       similar,
+          # Signed-cookie посетителя (issue #290) — в metadata лида, чтобы
+          # пометка спамом могла забанить его end-to-end.
+          visitor_token:            Thread.current[:lead_visitor_token].presence,
           test:                     test_mode ? true : nil
         }.compact
       )

@@ -47,19 +47,22 @@ class LlmReplyJob < ApplicationJob
 
   private
 
-  # Ставит thread-local контекст запроса (тест-режим + IP/UA посетителя из
-  # metadata триггерного сообщения) на время LLM-прогона и снимает его даже
-  # при исключении — иначе значения протекут в следующий job этого воркера.
+  # Ставит thread-local контекст запроса (тест-режим + IP/UA/visitor_token
+  # посетителя из metadata триггерного сообщения) на время LLM-прогона и
+  # снимает его даже при исключении — иначе значения протекут в следующий
+  # job этого воркера.
   def with_lead_request_context(conv, message)
     Thread.current[:lead_test_mode] = conv.test_probe?
     meta = message&.metadata.is_a?(Hash) ? message.metadata : {}
     Thread.current[:lead_client_ip] = meta['ip'].presence
     Thread.current[:lead_client_user_agent] = meta['user_agent'].presence
+    Thread.current[:lead_visitor_token] = meta['visitor_token'].presence
     yield
   ensure
     Thread.current[:lead_test_mode] = false
     Thread.current[:lead_client_ip] = nil
     Thread.current[:lead_client_user_agent] = nil
+    Thread.current[:lead_visitor_token] = nil
   end
 
   # Снимок страницы на момент конкретного вопроса (см. MessagesController).

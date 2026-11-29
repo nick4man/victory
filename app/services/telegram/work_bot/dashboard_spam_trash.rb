@@ -108,11 +108,14 @@ module Telegram
         @total_pages ||= [(count / DashboardPagination::PAGE_SIZE.to_f).ceil, 1].max
       end
 
+      # Имя лида — user input из публичных форм: укорачиваем сырое и
+      # экранируем (issue #290) — произвольная строка с «<» ломает payload
+      # при parse_mode HTML, а обрезанная HTML-сущность — тоже.
       def lead_rows(leads, page)
         leads.map do |lead|
-          name = (lead.metadata || {})['name'].presence || "Лид ##{lead.id}"
+          name = ERB::Util.html_escape(((lead.metadata || {})['name'].presence || "Лид ##{lead.id}").truncate(45))
           state = lead.deleted_at? ? 'удалён' : 'спам'
-          [{ text: "♻️ #{name} (##{lead.id}) · #{state}".truncate(60),
+          [{ text: "♻️ #{name} (##{lead.id}) · #{state}",
              callback_data: "dashboard:spam:restore:#{lead.id}:#{page}" }]
         end
       end

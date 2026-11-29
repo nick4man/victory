@@ -118,9 +118,13 @@ class SpamBlockedEntry < ApplicationRecord
     value.to_s.strip.downcase.presence
   end
 
-  # Каноническая форма телефона: только цифры с кодом страны (8... → 7...),
-  # как normalize_phone в Lead::Intake::SiteSource — запись из metadata лида
-  # и проверка сабмита обязаны встречаться на одном ключе. Мусор короче
+  # Каноническая форма телефона для КЛЮЧА блэклиста: только цифры с кодом
+  # страны (8... → 7...), без «+». Форматы хранения и ключа различаются
+  # намеренно: в metadata лида телефон лежит как «+7…» (normalize_phone в
+  # Lead::Intake::SiteSource), а ключом здесь служит digits-only «7…» —
+  # дословно функции совпадать НЕ должны, важно лишь, что запись бана
+  # (block_contact_locally!) и проверка гейта (contact_blocked?) проходят
+  # через одну эту функцию и встречаются на одном ключе. Мусор короче
   # 10 цифр ключом не становится.
   def self.normalize_contact_phone(value)
     digits = value.to_s.gsub(/\D/, '')

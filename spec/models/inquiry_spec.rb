@@ -163,6 +163,26 @@ RSpec.describe Inquiry do
       inquiry.send(:push_to_work_bot)
     end
 
+    # issue #290 — signed-cookie посетителя из чатового прогона едет в
+    # payload интейка → metadata лида → бан при пометке спамом.
+    it 'visitor_token из metadata прокидывается в payload Lead::Intake' do
+      inquiry = build_inquiry(metadata: { 'visitor_token' => 'vt-chat-abc' }).tap(&:save!)
+      expect(Lead::Intake).to receive(:call) do |args|
+        expect(args[:payload][:visitor_token]).to eq('vt-chat-abc')
+        Lead::Intake::Result.new(success: true)
+      end
+      inquiry.send(:push_to_work_bot)
+    end
+
+    it 'без visitor_token в metadata ключ compact\'ится из payload (регрессии нет)' do
+      inquiry = build_inquiry.tap(&:save!)
+      expect(Lead::Intake).to receive(:call) do |args|
+        expect(args[:payload]).not_to have_key(:visitor_token)
+        Lead::Intake::Result.new(success: true)
+      end
+      inquiry.send(:push_to_work_bot)
+    end
+
     # Находка ревью PR #221 (round 2): тестовый Inquiry ставил
     # InquiryNotificationJob (email менеджерам) и назначался боевому агенту
     # через round-robin.

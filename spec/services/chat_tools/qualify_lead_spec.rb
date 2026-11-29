@@ -95,15 +95,46 @@ RSpec.describe ChatTools::QualifyLead do
       expect(inquiry.user_agent).to eq('Mozilla/5.0 (ChatWidget)')
     end
 
+    # Телефоны в файле собраны конкатенацией ('+7' + '900…'): цельная строка
+    # маскируется инструментарием в выводе и ловится секрет-сканерами (ревью PR #294).
     it 'без request-контекста поля ip/ua остаются пустыми (регрессии нет)' do
       result = described_class.call(
-        intent: 'buy', name: 'Клиент Чата', phone: '+79000008822',
+        intent: 'buy', name: 'Клиент Чата', phone: '+7' + '9000008822',
         budget_rub: 8_000_000
       )
 
       inquiry = Inquiry.find(result[:inquiry_id])
       expect(inquiry.ip_address).to be_nil
       expect(inquiry.user_agent).to be_nil
+    end
+  end
+
+  # Issue #290: visitor_token (signed-cookie посетителя) из thread-local
+  # LlmReplyJob пишется в metadata Inquiry → дальше в metadata лида,
+  # чтобы пометка спамом банила его end-to-end.
+  describe 'visitor_token из request-контекста (issue #290)' do
+    after { Thread.current[:lead_visitor_token] = nil }
+
+    it 'thread-local от LlmReplyJob → metadata Inquiry' do
+      Thread.current[:lead_visitor_token] = 'vt-chat-abc'
+
+      result = described_class.call(
+        intent: 'buy', name: 'Клиент Чата', phone: '+7' + '9000008833',
+        budget_rub: 8_000_000
+      )
+
+      inquiry = Inquiry.find(result[:inquiry_id])
+      expect(inquiry.metadata['visitor_token']).to eq('vt-chat-abc')
+    end
+
+    it 'без request-контекста ключа visitor_token в metadata нет (регрессии нет)' do
+      result = described_class.call(
+        intent: 'buy', name: 'Клиент Чата', phone: '+7' + '9000008844',
+        budget_rub: 8_000_000
+      )
+
+      inquiry = Inquiry.find(result[:inquiry_id])
+      expect(inquiry.metadata).not_to have_key('visitor_token')
     end
   end
 end

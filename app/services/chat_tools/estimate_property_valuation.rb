@@ -190,6 +190,10 @@ module ChatTools
         # SiteSource такие sentinel-значения на карточку лида не выводит.
         ip_address:         Thread.current[:lead_client_ip].presence || '0.0.0.0',
         user_agent:         Thread.current[:lead_client_user_agent].presence || 'chat-bot',
+        # Signed-cookie посетителя (issue #290): колонка уже есть у формы
+        # оценки, чат-прогону заполняем из thread-local — дальше
+        # PropertyValuation#push_to_work_bot прокинет его в интейк.
+        visitor_token:      Thread.current[:lead_visitor_token].presence,
         # Тест-режим чат-бота (issue #214): probe-прогон → valuation с
         # metadata['test']=true, чтобы её карточка ушла в тестовый чат, а не
         # в рабочий топик #ОЦЕНКА (см. PropertyValuation#push_to_work_bot).

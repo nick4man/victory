@@ -55,6 +55,11 @@ module Lead
           # у TG-лидов их нет. Sentinel-заглушки — не факт, не выводим.
           'ip'           => client_ip(lead_ref),
           'user_agent'   => client_user_agent(lead_ref),
+          # Signed-cookie посетителя (issue #290): LeadSpamMarker банит его
+          # при пометке спамом — следующий сабмит с той же cookie дропается
+          # гейтом. Чат-цепочка: MessagesController → LlmReplyJob thread-local
+          # → Inquiry/PropertyValuation → payload интейка.
+          'visitor_token' => payload[:visitor_token].to_s.strip.presence,
           'raw'          => payload.to_h.except(:name, :phone, :email)
         }.compact
 

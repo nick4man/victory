@@ -48,7 +48,7 @@ module Telegram
         return read_only(entry, page) unless entry.source == 'local'
 
         Result.new(
-          text: "🚫 <b>Снять бан с записи?</b>\n\n#{entry_label(entry)}\n\n" \
+          text: "🚫 <b>Снять бан с записи?</b>\n\n#{entry_label(entry, max_value: 200)}\n\n" \
                 'Контакт/адрес снова начнёт проходить антиспам-гейт.',
           keyboard: { inline_keyboard: [
             [{ text: '✅ Да, снять бан', callback_data: "dashboard:blacklist:del:#{entry.id}:#{page}:yes" }],
@@ -68,10 +68,13 @@ module Telegram
 
         entry.update_columns(deleted_at: Time.current, updated_at: Time.current)
         Rails.cache.delete(SpamBlockedEntry::CIDR_CACHE_KEY) if entry.entry_type_ip?
-        Rails.logger.info("[DashboardBlacklist] entry ##{entry.id} (#{entry.entry_type}:#{entry.value}) " \
+        # PII (email/телефон) в info-лог не пишем (issue #290): type + короткий
+        # digest достаточны для аудита и сверки с записью.
+        digest = SpamBlockedEntry.digest_for(entry.value).first(8)
+        Rails.logger.info("[DashboardBlacklist] entry ##{entry.id} (#{entry.entry_type}:#{digest}) " \
                           "unblocked by #{actor_mention(actor)}")
         Result.new(
-          text: "✅ <b>Бан снят:</b> #{entry_label(entry)}\n\nЗапись удалена из блэклиста (soft-delete).",
+          text: "✅ <b>Бан снят:</b> #{entry_label(entry, max_value: 200)}\n\nЗапись удалена из блэклиста (soft-delete).",
           keyboard: { inline_keyboard: [
             [{ text: '⬅️ К блэклисту', callback_data: DashboardPagination.page_callback('blacklist', page) }]
           ] }
@@ -98,15 +101,23 @@ module Telegram
 
       def entry_rows(entries, page)
         entries.map do |entry|
-          [{ text: "✖️ #{entry_label(entry)}".truncate(60),
+          [{ text: "✖️ #{entry_label(entry, max_value: 40)}",
              callback_data: "dashboard:blacklist:del:#{entry.id}:#{page}" }]
         end
       end
 
-      def entry_label(entry)
+      # value — user input из публичных форм: экранируем, иначе произвольная
+      # строка с «<» ломает edit_message_text при parse_mode HTML (issue #290).
+      # Экранированный вид одинаково уходит и в текст, и в кнопки.
+      # max_value укорачивает СЫРОЕ значение до экранирования: резать
+      # экранированную строку нельзя — обрезанная HTML-сущность («&l»)
+      # снова ломает разбор разметки.
+      def entry_label(entry, max_value: nil)
         label = TYPE_LABELS[entry.entry_type] || entry.entry_type
         status = entry.status_blocked? ? '' : ' (карантин)'
-        "#{label}: #{entry.value}#{status}"
+        value = entry.value.to_s
+        value = value.truncate(max_value) if max_value
+        "#{label}: #{ERB::Util.html_escape(value)}#{status}"
       end
 
       def footer(page)
@@ -123,7 +134,7 @@ module Telegram
       end
 
       def read_only(entry, page)
-        Result.new(text: "ℹ️ Запись #{entry_label(entry)} — фидовая (source=#{entry.source}), " \
+        Result.new(text: "ℹ️ Запись #{entry_label(entry, max_value: 200)} — фидовая (source=#{entry.source}), " \
                          'из бота не снимается (read-only).',
                    keyboard: { inline_keyboard: [
                      [{ text: '⬅️ К блэклисту', callback_data: DashboardPagination.page_callback('blacklist', page) }]

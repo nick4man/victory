@@ -59,6 +59,19 @@ RSpec.describe Telegram::WorkBot::DashboardSpamTrash do
       expect(callbacks(first).grep(/\Adashboard:spam:restore:\d+:1\z/).size).to eq(8)
       expect(callbacks(second).grep(/\Adashboard:spam:restore:\d+:2\z/).size).to eq(1)
     end
+
+    # issue #290 — имя лида это user input из публичных форм: при
+    # parse_mode HTML произвольная строка с «<» ломала edit_message_text.
+    it 'имя лида с HTML-разметкой экранируется в кнопках корзины' do
+      lead = create_lead('<i>Спамер</i>', deleted: true)
+
+      result = described_class.new.call
+
+      button = result.keyboard[:inline_keyboard].flatten
+                                                  .find { |b| b[:callback_data] == "dashboard:spam:restore:#{lead.id}:1" }
+      expect(button[:text]).to include(ERB::Util.html_escape('<i>Спамер</i>'))
+      expect(button[:text]).not_to include('<i>Спамер</i>')
+    end
   end
 
   describe 'restore' do

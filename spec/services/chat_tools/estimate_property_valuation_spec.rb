@@ -101,6 +101,21 @@ RSpec.describe ChatTools::EstimatePropertyValuation do
       end
       pv.send(:push_to_work_bot)
     end
+
+    # issue #290 — signed-cookie посетителя (колонка заполняется формой и
+    # чатовым тулом оценки) едет в payload интейка → metadata лида.
+    it 'visitor_token из колонки прокидывается в payload Lead::Intake' do
+      pv = PropertyValuation.new(metadata: {}, token: 'tok-3', visitor_token: 'vt-chat-abc')
+      allow(pv).to receive_messages(
+        full_name: 'Клиент', estimated_price_formatted: '5 400 000 ₽', test?: false
+      )
+
+      expect(Lead::Intake).to receive(:call) do |args|
+        expect(args[:payload][:visitor_token]).to eq('vt-chat-abc')
+        Lead::Intake::Result.new(success: true)
+      end
+      pv.send(:push_to_work_bot)
+    end
   end
 
   describe 'участок (land) — нормализация площади и реальный PropertyEvaluationService' do

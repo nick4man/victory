@@ -9,12 +9,13 @@ require 'rails_helper'
 # иначе флаг протечёт в следующий job этого воркера.
 RSpec.describe LlmReplyJob do
   def stub_responder(raising: false)
-    captured = { flag: nil, ip: nil, user_agent: nil }
+    captured = { flag: nil, ip: nil, user_agent: nil, visitor_token: nil }
     responder = instance_double(Llm::ChatResponder)
     allow(responder).to receive(:call) do
       captured[:flag] = Thread.current[:lead_test_mode]
       captured[:ip] = Thread.current[:lead_client_ip]
       captured[:user_agent] = Thread.current[:lead_client_user_agent]
+      captured[:visitor_token] = Thread.current[:lead_visitor_token]
       raise 'LLM down' if raising
 
       { reply: 'ok', model: 'stub', escalate: false }
@@ -90,5 +91,30 @@ RSpec.describe LlmReplyJob do
     expect { described_class.new.perform(conv.id, msg.id) }.to raise_error('LLM down')
     expect(Thread.current[:lead_client_ip]).to be_nil
     expect(Thread.current[:lead_client_user_agent]).to be_nil
+  end
+
+  # Issue #290: visitor_token (signed-cookie посетителя) едет тем же путём,
+  # что IP/UA, — чатовые тулы пишут его в metadata лида для бана при
+  # пометке спамом.
+  it 'visitor_token из metadata триггерного сообщения доступен тулзам и снимается после' do
+    conv = Conversation.create!(visitor_token: 'visitor-vt', status: :active)
+    msg = conv.chat_messages.create!(role: :user, body: 'оцените квартиру',
+                                     metadata: { 'visitor_token' => 'vt-chat-abc' })
+    captured = stub_responder
+
+    described_class.new.perform(conv.id, msg.id)
+
+    expect(captured[:visitor_token]).to eq('vt-chat-abc')
+    expect(Thread.current[:lead_visitor_token]).to be_nil
+  end
+
+  it 'visitor_token снимается даже при исключении в LLM-прогоне' do
+    conv = Conversation.create!(visitor_token: 'visitor-vt-err', status: :active)
+    msg = conv.chat_messages.create!(role: :user, body: 'оцените',
+                                     metadata: { 'visitor_token' => 'vt-chat-abc' })
+    stub_responder(raising: true)
+
+    expect { described_class.new.perform(conv.id, msg.id) }.to raise_error('LLM down')
+    expect(Thread.current[:lead_visitor_token]).to be_nil
   end
 end
