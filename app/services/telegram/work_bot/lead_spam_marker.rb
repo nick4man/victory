@@ -10,9 +10,11 @@ module Telegram
     # Эффект:
     #   1. В CRM: patch_entity(fc_is_spam: true) + set_note (best-effort).
     #   2. Удаляет якорные сообщения бота (anchor/dispatcher/deal_mirror).
-    #   3. Контакт лида (email/телефон/visitor_token/IP из metadata) —
+    #   3. Контакт лида (email/телефон/visitor_token из metadata) —
     #      в SpamBlockedEntry локальной blocked-записью (issue #288):
     #      следующий сабмит с теми же реквизитами дропается гейтом.
+    #      IP — suspect-карантин (issue #292, решение #291-Б): проходит
+    #      общий кворум гейта (#286), мгновенного бана нет.
     #   4. LeadEvent → closed_lost + closed_at + метки spam_marked_by/at
     #      и список заблокированных контактов в metadata.
     #
@@ -70,11 +72,18 @@ module Telegram
       # Бан контакта по metadata лида (SiteSource кладёт email/phone/ip;
       # visitor_token — если источник его сохранил). Возвращает список
       # "type:value" для аудита в metadata.
+      #
+      # IP — suspect, не blocked (issue #292, решение владельца #291-Б):
+      # адрес — не человек. За CGNAT/прокси один адрес делят соседи, и
+      # мгновенный бан по ручной пометке резал бы чужих людей; пометка
+      # доверяет оператору в адресном смысле («адрес подозрителен»), но
+      # карантин добирается до blocked только общим кворумом гейта (#286).
+      # email/телефон/visitor_token уникальны за NAT — им мгновенный бан.
       def block_contact
         meta = @lead.metadata || {}
         SpamBlockedEntry.block_contact_locally!(
           email: meta['email'], phone: meta['phone'],
-          visitor_token: meta['visitor_token'], ip: meta['ip']
+          visitor_token: meta['visitor_token'], ip: meta['ip'], ip_status: :suspect
         ).map { |entry| "#{entry.entry_type}:#{entry.value}" }
       end
 

@@ -7,10 +7,13 @@ module Telegram
     # Показывает лиды, скрытые из рабочих списков: soft-deleted (deleted_at)
     # и помеченные спамом (metadata.spam_marked_by — они closed_lost, но в
     # корзине видны явно). Восстановление («♻️») снимает deleted_at, а у
-    # спам-помеченных дополнительно переоткрывает лид (stage → new): иначе
-    # он остался бы невидимым в рабочих выборках. Якорные сообщения в TG
-    # не пересоздаются — восстановленный лид виден в дашборде и выборках,
-    # этого достаточно для триажа (пересоздание — отдельная история).
+    # спам-помеченных дополнительно переоткрывает лид (stage → new) и
+    # откатывает CRM-тег fc_is_spam (issue #292, решение #291-Б): иначе
+    # восстановленный лид оставался бы спамом в Topnlab. Переоткрытие
+    # обязательно: иначе лид остался бы невидимым в рабочих выборках.
+    # Якорные сообщения в TG не пересоздаются — восстановленный лид виден
+    # в дашборде и выборках, этого достаточно для триажа (пересоздание —
+    # отдельная история).
     #
     # Восстановление лида НЕ снимает бан с его контакта — блэклист
     # управляется отдельным разделом (DashboardBlacklist).
@@ -45,10 +48,13 @@ module Telegram
                             keyboard: back_keyboard(page))
         end
 
+        spam_marked = false
         lead.with_lock do
           lead.reload
+          spam_marked = lead.metadata['spam_marked_by'].present?
           lead.update!(restore_attrs(lead, actor))
         end
+        untag_spam_in_crm(lead) if spam_marked
         Result.new(
           text: "♻️ <b>Лид ##{lead.id} восстановлен.</b>\n\nЛид снова виден в рабочих списках и дашборде. " \
                 'Бан его контакта в блэклисте при этом сохраняется — снимается в разделе «🚫 Блэклист».',
@@ -71,6 +77,19 @@ module Telegram
           attrs[:metadata] = meta.except('spam_marked_by', 'spam_marked_at')
         end
         attrs
+      end
+
+      # Откат CRM-тега спама (issue #292, решение #291-Б) — зеркало
+      # LeadSpamMarker#tag_in_crm, best-effort по его же образцу: падение
+      # Topnlab не роняет восстановление — лид уже возвращён локально,
+      # а тег в CRM оператор снимет руками по warn-логу.
+      def untag_spam_in_crm(lead)
+        crm_id = lead.lead_ref.try(:crm_id)
+        return if crm_id.blank?
+
+        Topnlab::Client.new.patch_entity(id: crm_id.to_i, type: 'order', fields: { fc_is_spam: false })
+      rescue StandardError => e
+        Rails.logger.warn("[DashboardSpamTrash] patch_entity(fc_is_spam: false) failed: #{e.class}: #{e.message}")
       end
 
       # Корзина: soft-deleted ИЛИ спам-помеченные, без probe-записей

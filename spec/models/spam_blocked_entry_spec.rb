@@ -411,6 +411,44 @@ RSpec.describe SpamBlockedEntry do
       expect(described_class.ip_blocked?('203.0.113.50')).to be true
     end
 
+    # issue #292 (решение #291-Б): пометка спамом шлёт IP в suspect-карантин —
+    # адрес — не человек (CGNAT/прокси), мгновенный бан резал бы соседей.
+    it 'IP с ip_status: :suspect — карантин без блока, контактные идентификаторы blocked' do
+      entries = described_class.block_contact_locally!(
+        email: 'spam@example.com', phone: '79001234567',
+        visitor_token: 'vt-1', ip: '203.0.113.50', ip_status: :suspect
+      )
+
+      ip_entry = entries.find(&:entry_type_ip?)
+      expect(ip_entry).to be_status_suspect
+      expect(ip_entry.source).to eq('local')
+      expect(described_class.ip_blocked?('203.0.113.50')).to be false
+      expect(entries.reject(&:entry_type_ip?)).to all(be_status_blocked)
+    end
+
+    it 'suspect-IP добирается до blocked общим кворумом гейта (#286)' do
+      described_class.block_contact_locally!(ip: '203.0.113.50', ip_status: :suspect)
+
+      (described_class::IP_GATE_QUORUM - 1).times { described_class.record_gate_hit!(ip: '203.0.113.50') }
+      expect(described_class.ip_blocked?('203.0.113.50')).to be false
+
+      described_class.record_gate_hit!(ip: '203.0.113.50')
+      entry = described_class.find_by(entry_type: :ip, value: '203.0.113.50')
+      expect(entry).to be_status_blocked
+      expect(described_class.ip_blocked?('203.0.113.50')).to be true
+    end
+
+    it 'suspect-пометка не понижает активный автоблок гейта' do
+      described_class::IP_GATE_QUORUM.times { described_class.record_gate_hit!(ip: '203.0.113.50') }
+      blocked_at = described_class.find_by(entry_type: :ip, value: '203.0.113.50').blocked_at
+
+      entry = described_class.block_contact_locally!(ip: '203.0.113.50', ip_status: :suspect).first
+
+      expect(entry).to be_status_blocked
+      expect(entry.blocked_at).to eq(blocked_at)
+      expect(described_class.ip_blocked?('203.0.113.50')).to be true
+    end
+
     it 'пустой вход — пустой результат без записей' do
       expect(described_class.block_contact_locally!).to eq([])
       expect(described_class.count).to eq(0)
