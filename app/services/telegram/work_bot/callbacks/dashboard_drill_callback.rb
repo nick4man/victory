@@ -23,6 +23,14 @@ module Telegram
       #     редактирования, ревью #280)
       #   dashboard:lead:<id>[:s<sid>:<spage>|:p<page>]:del    — confirm удаления лида
       #   dashboard:lead:<id>[:s<sid>:<spage>|:p<page>]:del:yes — выполнить soft-delete
+      #   dashboard:leadsel:...      — массовый выбор лидов (issue #288,
+      #     DashboardLeadSelection: toggle/all/none/del/spam)
+      #   dashboard:drill:spam       — спам-корзина (issue #288), страница 1
+      #   dashboard:spam:p:<page>    — страница спам-корзины
+      #   dashboard:spam:restore:<id>:<page> — восстановить лид из корзины
+      #   dashboard:drill:blacklist  — блэклист (issue #288), страница 1
+      #   dashboard:blacklist:p:<page> — страница блэклиста
+      #   dashboard:blacklist:del:<id>:<page>[:yes] — confirm → снять бан
       #   dashboard:refresh          — пересчитать main dashboard
       #   dashboard:back             — обратно на main dashboard
       class DashboardDrillCallback < Base
@@ -32,18 +40,76 @@ module Telegram
           subcmd = @args[0].to_s
 
           case subcmd
-          when 'drill'    then handle_drill(@args[1].to_s)
-          when 'leads'    then handle_list(:leads)
-          when 'staff'    then handle_staff
-          when 'lead'     then handle_lead_card
-          when 'refresh'  then refresh_main
-          when 'back'     then refresh_main
+          when 'drill'     then handle_drill(@args[1].to_s)
+          when 'leads'     then handle_list(:leads)
+          when 'staff'     then handle_staff
+          when 'lead'      then handle_lead_card
+          when 'leadsel'   then handle_lead_selection
+          when 'spam'      then handle_spam_trash
+          when 'blacklist' then handle_blacklist
+          when 'refresh'   then refresh_main
+          when 'back'      then refresh_main
           else
             ack('⚠️ Неизвестный шаг.', alert: true)
           end
         end
 
         private
+
+        # Массовый выбор лидов (issue #288): dashboard:leadsel:<op>[...].
+        # Страница — последний числовой сегмент: t:<id>:<page>, del:<page>[:yes].
+        def handle_lead_selection
+          selection = DashboardLeadSelection.new(tg_user: tg_user, client: client)
+          op = @args[1].to_s
+
+          result = case op
+                   when 'p'    then selection.render(DashboardPagination.normalize_page(@args[2]))
+                   when 't'    then selection.toggle(@args[2].to_i, page: DashboardPagination.normalize_page(@args[3]))
+                   when 'all'  then selection.select_page(DashboardPagination.normalize_page(@args[2]))
+                   when 'none' then selection.clear(DashboardPagination.normalize_page(@args[2]))
+                   when 'del', 'spam'
+                     page = DashboardPagination.normalize_page(@args[2])
+                     if @args[3] == 'yes'
+                       op == 'del' ? selection.perform_delete(actor: tg_user, page: page)
+                                   : selection.perform_spam(actor: tg_user, page: page)
+                     else
+                       selection.confirm(op, page)
+                     end
+                   else
+                     return ack('⚠️ Неизвестный шаг.', alert: true)
+                   end
+          edit(result.text, result.keyboard)
+          ack
+        end
+
+        # Спам-корзина (issue #288): dashboard:spam:p:<page> /
+        # dashboard:spam:restore:<id>:<page>.
+        def handle_spam_trash
+          if @args[1].to_s == 'restore'
+            result = DashboardSpamTrash.new.restore(@args[2].to_i, actor: tg_user,
+                                                    page: DashboardPagination.normalize_page(@args[3]))
+            edit(result.text, result.keyboard)
+            ack
+          else
+            render_spam_trash(DashboardPagination.normalize_page(@args[2]))
+          end
+        end
+
+        # Блэклист (issue #288): dashboard:blacklist:p:<page> /
+        # dashboard:blacklist:del:<id>:<page>[:yes].
+        def handle_blacklist
+          if @args[1].to_s == 'del'
+            blacklist = DashboardBlacklist.new
+            entry_id = @args[2].to_i
+            page = DashboardPagination.normalize_page(@args[3])
+            result = @args[4] == 'yes' ? blacklist.remove(entry_id, actor: tg_user, page: page)
+                                       : blacklist.confirm_remove(entry_id, page)
+            edit(result.text, result.keyboard)
+            ack
+          else
+            render_blacklist(DashboardPagination.normalize_page(@args[2]))
+          end
+        end
 
         # Карточка лида (issue #277): dashboard:lead:<id>[:s<sid>:<spage>][:del[:yes]].
         # Действия карточки (стадия/назначение/спам/редактирование) уходят в
@@ -89,10 +155,12 @@ module Telegram
 
         def handle_drill(target)
           case target
-          when 'leads'  then render_list(:leads, 1)
-          when 'tasks'  then render_tasks_detail
-          when 'staff'  then render_list(:staff, 1)
-          when 'search' then render_search_prompt
+          when 'leads'     then render_list(:leads, 1)
+          when 'tasks'     then render_tasks_detail
+          when 'staff'     then render_list(:staff, 1)
+          when 'search'    then render_search_prompt
+          when 'spam'      then render_spam_trash(1)
+          when 'blacklist' then render_blacklist(1)
           else
             ack('⚠️ Неизвестная секция.', alert: true)
           end
@@ -119,6 +187,18 @@ module Telegram
 
         def render_list(section, page)
           result = DashboardListPage.new(section: section, page: page).call
+          edit(result.text, result.keyboard)
+          ack
+        end
+
+        def render_spam_trash(page)
+          result = DashboardSpamTrash.new(page: page).call
+          edit(result.text, result.keyboard)
+          ack
+        end
+
+        def render_blacklist(page)
+          result = DashboardBlacklist.new(page: page).call
           edit(result.text, result.keyboard)
           ack
         end

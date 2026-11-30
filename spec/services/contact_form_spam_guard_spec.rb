@@ -15,8 +15,10 @@ RSpec.describe ContactFormSpamGuard do
     travel_back
   end
 
-  def guard_call(honeypot: '', rendered_at: 10.seconds.ago.to_f, now: Time.current, ip: nil)
-    described_class.new(honeypot: honeypot, rendered_at: rendered_at, now: now, ip: ip).call
+  def guard_call(honeypot: '', rendered_at: 10.seconds.ago.to_f, now: Time.current, ip: nil,
+                 email: nil, phone: nil, visitor_token: nil)
+    described_class.new(honeypot: honeypot, rendered_at: rendered_at, now: now, ip: ip,
+                        email: email, phone: phone, visitor_token: visitor_token).call
   end
 
   it 'пропускает нормальную отправку' do
@@ -59,7 +61,7 @@ RSpec.describe ContactFormSpamGuard do
   end
 
   it 'REASONS покрывает все отдаваемые причины' do
-    expect(described_class::REASONS).to contain_exactly('honeypot', 'no_render_timestamp', 'too_fast', 'spam_ip')
+    expect(described_class::REASONS).to contain_exactly('honeypot', 'no_render_timestamp', 'too_fast', 'spam_ip', 'spam_contact')
   end
 
   describe 'IP-блэклист (issue #255)' do
@@ -99,6 +101,46 @@ RSpec.describe ContactFormSpamGuard do
       described_class.record(reason: 'spam_ip', ip: blocked_ip, ua: 'Bot/1.0')
       expect(Rails.logger).to have_received(:info) do |message|
         expect(message).to include('reason=spam_ip')
+        expect(message).to include('spam dropped')
+      end
+    end
+  end
+
+  describe 'контактный блэклист (issue #288)' do
+    before do
+      SpamBlockedEntry.block_contact_locally!(email: 'spam@example.com', phone: '79001234567',
+                                              visitor_token: 'vt-spam')
+    end
+
+    it 'дропает submit с email из блэклиста — kind dropped' do
+      result = guard_call(email: 'spam@example.com')
+      expect(result.spam).to be true
+      expect(result.suspicious).to be false
+      expect(result.reason).to eq 'spam_contact'
+    end
+
+    it 'дропает submit с телефоном из блэклиста' do
+      expect(guard_call(phone: '+7 (900) 123-45-67').reason).to eq 'spam_contact'
+    end
+
+    it 'дропает submit с visitor_token из блэклиста' do
+      expect(guard_call(visitor_token: 'vt-spam').reason).to eq 'spam_contact'
+    end
+
+    it 'пропускает submit с чистым контактом' do
+      expect(guard_call(email: 'human@example.com', phone: '79111111111').spam).to be false
+    end
+
+    it 'hit в репутацию IP не пишется (терминальная причина)' do
+      described_class.record(reason: 'spam_contact', ip: '203.0.113.10', ua: 'x')
+      expect(SpamBlockedEntry.entry_type_ip.count).to eq(0)
+    end
+
+    it 'считает spam_contact дропом (kind dropped) в логе record' do
+      allow(Rails.logger).to receive(:info)
+      described_class.record(reason: 'spam_contact', ip: '203.0.113.10', ua: 'Bot/1.0')
+      expect(Rails.logger).to have_received(:info) do |message|
+        expect(message).to include('reason=spam_contact')
         expect(message).to include('spam dropped')
       end
     end
@@ -229,6 +271,39 @@ RSpec.describe ContactFormSpamGuard do
         expect(message).not_to include("\n")
         expect(message).to include('X-Injected: true')
       end
+    end
+  end
+
+  # issue #286: нетерминальные сигналы пишут hit в локальную репутацию IP —
+  # тот же паттерн, что PublicFormSpamGate::IP_HIT_REASONS.
+  describe 'hits локальной репутации IP (issue #286)' do
+    let(:ip) { '203.0.113.60' }
+
+    it 'тайминговые причины (too_fast/no_render_timestamp) пишут hit' do
+      described_class.record(reason: 'too_fast', ip: ip, ua: 'Bot/1.0')
+      described_class.record(reason: 'no_render_timestamp', ip: ip, ua: 'Bot/1.0')
+
+      entry = SpamBlockedEntry.find_by(entry_type: :ip, value: ip)
+      expect(entry).to be_status_suspect
+      expect(entry.source).to eq('local')
+      expect(entry.hits).to eq(2)
+    end
+
+    it 'honeypot и spam_ip не пишут hits — они терминальные' do
+      described_class.record(reason: 'honeypot', ip: ip, ua: 'Bot/1.0')
+      described_class.record(reason: 'spam_ip', ip: ip, ua: 'Bot/1.0')
+
+      expect(SpamBlockedEntry.where(entry_type: :ip, value: ip)).to be_empty
+    end
+
+    it 'кворум тайминговых сигналов автоблочит адрес' do
+      SpamBlockedEntry::IP_GATE_QUORUM.times do
+        described_class.record(reason: 'too_fast', ip: ip, ua: 'Bot/1.0')
+      end
+
+      entry = SpamBlockedEntry.find_by(entry_type: :ip, value: ip)
+      expect(entry).to be_status_blocked
+      expect(SpamBlockedEntry.ip_blocked?(ip)).to be true
     end
   end
 end

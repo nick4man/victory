@@ -334,6 +334,14 @@ class Inquiry < ApplicationRecord
     get_metadata('test') == true
   end
 
+  # Карантин первого контакта (issue #286, Lead::FirstContactQuarantine):
+  # лид с нового IP и негативной классификацией создан с меткой quarantine —
+  # карточка в ДИСПЕТЧЕРСКУЮ не публикуется до ручной разборки.
+  def quarantined?
+    meta = metadata.is_a?(Hash) ? metadata : {}
+    meta['quarantine'] == true || meta[:quarantine] == true
+  end
+
   # Source tracking
   def from_mobile?
     source == 'mobile' || user_agent&.match?(/Mobile|Android|iPhone/i)
@@ -501,6 +509,9 @@ class Inquiry < ApplicationRecord
   def push_to_work_bot
     return if ENV['TG_WORK_BOT_DISABLED'] == 'true'
     return if Thread.current[:skip_workbot_push] == true  # рекурсия из Lead::Intake::SiteSource#fallback_inquiry
+    # Карантин первого контакта (issue #286): лид сохранён с меткой для
+    # ручной разборки, но карточка в ДИСПЕТЧЕРСКУЮ (и дальше в CRM) не уходит.
+    return if quarantined?
     source = case inquiry_type
              when 'evaluation' then 'site_valuation'
              when 'mortgage'   then 'site_mortgage'
@@ -517,6 +528,9 @@ class Inquiry < ApplicationRecord
     # Тест-флаг (issue #214) едет в SiteSource → metadata LeadEvent →
     # LeadAnnouncer уводит карточку в тестовый чат, а не в ДИСПЕТЧЕРСКУЮ.
     test_flag = chat_meta['test'] == true || chat_meta[:test] == true
+    # Signed-cookie посетителя из чатового прогона (issue #290) — SiteSource
+    # положит его в metadata лида для бана при пометке спамом.
+    visitor_token = chat_meta['visitor_token'].presence || chat_meta[:visitor_token].presence
 
     Lead::Intake.call(
       source: source,
@@ -529,6 +543,7 @@ class Inquiry < ApplicationRecord
         priority:      priority,             # для LeadAnnouncer badge (high/urgent)
         service_type:  service_type,         # для service-badge (express/cma/...)
         test:          test_flag,            # тест-прогон чат-бота → тестовый чат
+        visitor_token: visitor_token,        # signed-cookie → бан при спам-пометке
         property_id:   property_id,
         inquiry_id:    id,
         valuation_id:  valuation_id,         # → SiteSource привяжет lead_ref к PropertyValuation

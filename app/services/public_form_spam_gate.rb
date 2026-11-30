@@ -37,7 +37,14 @@ class PublicFormSpamGate
   # Сколько срабатываний одного reason в час вызывают alert в логе.
   ALERT_THRESHOLD = 10
 
-  DROP_REASONS = %w[honeypot spam_ip no_render_timestamp too_fast rate_limit duplicate].freeze
+  DROP_REASONS = %w[honeypot spam_ip spam_contact no_render_timestamp too_fast rate_limit duplicate].freeze
+
+  # Причины-дропы, пишущие hit в локальную репутацию IP (issue #286):
+  # нетерминальные срабатывания — флуд-сигнал, по кворуму адрес автоблочится
+  # (SpamBlockedEntry.record_gate_hit!). honeypot — разовая ловушка, а не
+  # флуд; spam_ip — адрес уже заблокирован: hits по терминальным причинам
+  # не пишутся.
+  IP_HIT_REASONS = %w[rate_limit duplicate too_fast no_render_timestamp].freeze
 
   # Имя honeypot-поля общее с /contacts: нейтральное, не совпадает с
   # известными полями автозаполнителей (website, email, phone и т.п.).
@@ -84,8 +91,12 @@ class PublicFormSpamGate
 
     # Лог дропа: счётчик по reason + alert при превышении порога
     # (механика как ContactFormSpamGuard.record, но свои ключи и причины).
+    # Нетерминальные дропы дополнительно пишут hit в локальную репутацию IP
+    # (issue #286): кворум дропов за окно автоблочит адрес до фидов.
     def record(form:, reason:, ip:, ua:)
       return unless DROP_REASONS.include?(reason)
+
+      SpamBlockedEntry.record_gate_hit!(ip: ip) if IP_HIT_REASONS.include?(reason)
 
       count = Rails.cache.increment(counter_key(form, reason), 1, expires_in: 1.hour) || 0
       safe_ua = ContactFormSpamGuard.sanitize_user_agent(ua)
@@ -113,7 +124,10 @@ class PublicFormSpamGate
   # выключен: у эндпоинта уже есть свой лимит, гейт его не ужесточает);
   # require_render_token: false — для эндпоинтов без живой формы (PropertiesController#report):
   # подписанного timestamp рендера там нет, тайминговые сигналы не проверяются.
+  # email/phone — контактные поля сабмита для сверки с блэклистом (issue #288):
+  # контакт, забаненный пометкой лида спамом, дропается до диспетчерской.
   def initialize(form:, honeypot:, rendered_at:, ip:, visitor_token:,
+                 email: nil, phone: nil,
                  rate_limit: DEFAULT_RATE_LIMIT_PER_HOUR, now: Time.current,
                  require_render_token: true)
     @form                 = form
@@ -121,6 +135,8 @@ class PublicFormSpamGate
     @rendered_at          = rendered_at
     @ip                   = ip.to_s.strip
     @visitor_token        = visitor_token.to_s.strip
+    @email                = email
+    @phone                = phone
     @rate_limit           = rate_limit.to_i
     @now                  = now.to_f
     @require_render_token = require_render_token
@@ -131,6 +147,7 @@ class PublicFormSpamGate
   def call
     return spam('honeypot') if @honeypot.present?
     return spam('spam_ip') if @ip.present? && SpamBlockedEntry.ip_blocked?(@ip)
+    return spam('spam_contact') if contact_blocked?
 
     if @require_render_token
       rendered = verify_rendered_at
@@ -207,6 +224,13 @@ class PublicFormSpamGate
   end
 
   private
+
+  # Контакт сабмита в блэклисте (issue #288): email/телефон/visitor_token,
+  # забаненные пометкой лида спамом в work-боте. IP здесь не проверяется —
+  # он покрыт терминальным spam_ip выше.
+  def contact_blocked?
+    SpamBlockedEntry.contact_blocked?(email: @email, phone: @phone, visitor_token: @visitor_token)
+  end
 
   def verify_rendered_at
     value = self.class.verify_rendered_at_token(@rendered_at)

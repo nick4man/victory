@@ -317,11 +317,13 @@ app/services/firecrawl/client.rb — module Firecrawl, class Client, class Error
 app/services/formatters/date_format.rb — module Formatters, module DateFormat
 app/services/formatters/price_parse.rb — module Formatters, module PriceParse
 app/services/geocoding/address_lookup.rb — module Geocoding, class AddressLookup
+app/services/image_metadata_backfill.rb — class ImageMetadataBackfill
 app/services/kpi/agency_digest.rb — module Kpi, class AgencyDigest
 app/services/kpi/morning_digest.rb — module Kpi, class MorningDigest
 app/services/kpi/show_funnel.rb — module Kpi, class ShowFunnel
 app/services/kpi/staff_snapshot.rb — module Kpi, class StaffSnapshot
 app/services/kpi/weekly_report.rb — module Kpi, class WeeklyReport
+app/services/lead/first_contact_quarantine.rb — module Lead, class FirstContactQuarantine
 app/services/lead/intake.rb — module Lead, class Intake
 app/services/lead/intake/client_resolver.rb — module Lead, class Intake, class ClientResolver
 app/services/lead/intake/crm_webhook_source.rb — module Lead, class Intake, class CrmWebhookSource
@@ -465,9 +467,12 @@ app/services/telegram/work_bot/commands/whoami.rb — module Telegram, module Wo
 app/services/telegram/work_bot/commands/whoami_force.rb — module Telegram, module WorkBot, module Commands, class WhoamiForce
 app/services/telegram/work_bot/commands_menu_sync.rb — module Telegram, module WorkBot, class CommandsMenuSync
 app/services/telegram/work_bot/daily_digest_job.rb — module Telegram, module WorkBot, class DailyDigestJob
+app/services/telegram/work_bot/dashboard_blacklist.rb — module Telegram, module WorkBot, class DashboardBlacklist
 app/services/telegram/work_bot/dashboard_lead_card.rb — module Telegram, module WorkBot, class DashboardLeadCard
+app/services/telegram/work_bot/dashboard_lead_selection.rb — module Telegram, module WorkBot, class DashboardLeadSelection
 app/services/telegram/work_bot/dashboard_list_page.rb — module Telegram, module WorkBot, class DashboardListPage
 app/services/telegram/work_bot/dashboard_pagination.rb — module Telegram, module WorkBot, module DashboardPagination
+app/services/telegram/work_bot/dashboard_spam_trash.rb — module Telegram, module WorkBot, class DashboardSpamTrash
 app/services/telegram/work_bot/dashboard_staff_card.rb — module Telegram, module WorkBot, class DashboardStaffCard
 app/services/telegram/work_bot/dashboard_staff_metrics.rb — module Telegram, module WorkBot, class DashboardStaffMetrics
 app/services/telegram/work_bot/deal_mirror.rb — module Telegram, module WorkBot, class DealMirror
@@ -478,6 +483,7 @@ app/services/telegram/work_bot/hashtag_handler.rb — module Telegram, module Wo
 app/services/telegram/work_bot/lead_announcer.rb — module Telegram, module WorkBot, class LeadAnnouncer
 app/services/telegram/work_bot/lead_assignment.rb — module Telegram, module WorkBot, class LeadAssignment
 app/services/telegram/work_bot/lead_closure.rb — module Telegram, module WorkBot, class LeadClosure
+app/services/telegram/work_bot/lead_spam_marker.rb — module Telegram, module WorkBot, class LeadSpamMarker
 app/services/telegram/work_bot/lead_stage_transition.rb — module Telegram, module WorkBot, class LeadStageTransition
 app/services/telegram/work_bot/lead_task_creator.rb — module Telegram, module WorkBot, class LeadTaskCreator
 app/services/telegram/work_bot/owner_intake_processor.rb — module Telegram, module WorkBot, class OwnerIntakeProcessor

@@ -17,11 +17,11 @@ RSpec.describe PublicFormSpamGate do
   end
 
   def gate_call(form: 'review', honeypot: '', rendered_at_token: nil, ip: '203.0.113.10',
-                visitor_token: 'visitor-abc', rate_limit: 3, now: Time.current,
+                visitor_token: 'visitor-abc', email: nil, phone: nil, rate_limit: 3, now: Time.current,
                 require_render_token: true)
     described_class.new(
       form: form, honeypot: honeypot, rendered_at: rendered_at_token, ip: ip,
-      visitor_token: visitor_token, rate_limit: rate_limit, now: now,
+      visitor_token: visitor_token, email: email, phone: phone, rate_limit: rate_limit, now: now,
       require_render_token: require_render_token
     ).call
   end
@@ -88,6 +88,47 @@ RSpec.describe PublicFormSpamGate do
     it 'пропускает submit с чистым IP' do
       result = gate_call(ip: '198.51.100.7', rendered_at_token: token)
       expect(result.spam).to be false
+    end
+  end
+
+  # issue #288 — контакт сабмита в блэклисте (бан пометкой лида спамом).
+  describe 'контактный блэклист (spam_contact)' do
+    it 'дропает сабмит с email из блэклиста' do
+      SpamBlockedEntry.block_contact_locally!(email: 'spam@example.com')
+      result = gate_call(rendered_at_token: token, email: 'Spam@Example.com')
+      expect(result.spam).to be true
+      expect(result.reason).to eq 'spam_contact'
+    end
+
+    it 'дропает сабмит с телефоном из блэклиста (каноническая форма)' do
+      SpamBlockedEntry.block_contact_locally!(phone: '+7 (900) 123-45-67')
+      result = gate_call(rendered_at_token: token, phone: '89001234567')
+      expect(result.spam).to be true
+      expect(result.reason).to eq 'spam_contact'
+    end
+
+    it 'дропает сабмит с visitor_token из блэклиста' do
+      SpamBlockedEntry.block_contact_locally!(visitor_token: 'visitor-abc')
+      result = gate_call(rendered_at_token: token)
+      expect(result.spam).to be true
+      expect(result.reason).to eq 'spam_contact'
+    end
+
+    it 'пропускает чистый контакт' do
+      SpamBlockedEntry.block_contact_locally!(email: 'spam@example.com')
+      expect(gate_call(rendered_at_token: token, email: 'human@example.com').spam).to be false
+    end
+
+    it 'терминальный дроп: hit в репутацию IP не пишется' do
+      SpamBlockedEntry.block_contact_locally!(email: 'spam@example.com')
+      described_class.record(form: 'review', reason: 'spam_contact', ip: '203.0.113.10', ua: 'x')
+      expect(SpamBlockedEntry.entry_type_ip.count).to eq(0)
+    end
+
+    it 'сабмит с забаненного контакта не расходует слот rate limit' do
+      SpamBlockedEntry.block_contact_locally!(email: 'spam@example.com')
+      gate_call(rendered_at_token: token, email: 'spam@example.com')
+      expect(Rails.cache.read(described_class.rate_limit_key('review', '203.0.113.10'))).to be_nil
     end
   end
 
@@ -317,6 +358,57 @@ RSpec.describe PublicFormSpamGate do
 
     it 'HONEYPOT_PARAM общий с ContactFormSpamGuard' do
       expect(described_class::HONEYPOT_PARAM).to eq ContactFormSpamGuard::HONEYPOT_PARAM
+    end
+  end
+
+  # issue #286: нетерминальные дропы пишут hit в локальную репутацию IP;
+  # кворум дропов за окно автоблочит адрес раньше фидовых блэклистов.
+  describe 'автоблок IP по дропам гейта (issue #286)' do
+    let(:flood_ip) { '203.0.113.99' }
+
+    it 'IP с 5 дроп-событиями rate_limit за час → SpamBlockedEntry (local/blocked), следующий сабмит — spam_ip' do
+      5.times { described_class.record(form: 'review', reason: 'rate_limit', ip: flood_ip, ua: 'Bot/1.0') }
+
+      entry = SpamBlockedEntry.find_by(entry_type: :ip, value: flood_ip)
+      expect(entry).to be_status_blocked
+      expect(entry.source).to eq('local')
+
+      result = gate_call(ip: flood_ip, rendered_at_token: token)
+      expect(result.spam).to be true
+      expect(result.reason).to eq 'spam_ip'
+    end
+
+    it 'honeypot и spam_ip не пишут hits — они терминальные' do
+      described_class.record(form: 'review', reason: 'honeypot', ip: flood_ip, ua: 'Bot/1.0')
+      described_class.record(form: 'review', reason: 'spam_ip', ip: flood_ip, ua: 'Bot/1.0')
+
+      expect(SpamBlockedEntry.where(entry_type: :ip, value: flood_ip)).to be_empty
+    end
+
+    it 'одиночный rate_limit-дроп НЕ банит — запись остаётся suspect' do
+      described_class.record(form: 'review', reason: 'rate_limit', ip: flood_ip, ua: 'Bot/1.0')
+
+      entry = SpamBlockedEntry.find_by(entry_type: :ip, value: flood_ip)
+      expect(entry).to be_status_suspect
+      expect(SpamBlockedEntry.ip_blocked?(flood_ip)).to be false
+    end
+
+    it 'квота-окно не роняет легитимного клиента: 3 сабмита/час по лимиту не пишут hits' do
+      3.times do |i|
+        result = gate_call(ip: flood_ip, visitor_token: "visitor-legit-#{i}",
+                           rendered_at_token: described_class.rendered_at_token(Time.current - 10.seconds))
+        expect(result.spam).to be false
+      end
+
+      # счётчик дропа ≠ счётчику сабмитов: успешные сабмиты hits не создают
+      expect(SpamBlockedEntry.where(entry_type: :ip, value: flood_ip)).to be_empty
+    end
+
+    it 'дропы каждой формы идут в общую репутацию IP (form не часть ключа)' do
+      3.times { described_class.record(form: 'review', reason: 'rate_limit', ip: flood_ip, ua: 'Bot/1.0') }
+      2.times { described_class.record(form: 'callback', reason: 'too_fast', ip: flood_ip, ua: 'Bot/1.0') }
+
+      expect(SpamBlockedEntry.find_by(entry_type: :ip, value: flood_ip)).to be_status_blocked
     end
   end
 end

@@ -24,7 +24,12 @@ class ContactFormSpamGuard
   # Сколько срабатываний одного reason в час вызывают alert в логе.
   ALERT_THRESHOLD = 10
 
-  REASONS = %w[honeypot no_render_timestamp too_fast spam_ip].freeze
+  REASONS = %w[honeypot no_render_timestamp too_fast spam_ip spam_contact].freeze
+
+  # Причины, пишущие hit в локальную репутацию IP (issue #286) — тот же
+  # паттерн, что PublicFormSpamGate::IP_HIT_REASONS: нетерминальные
+  # тайминговые сигналы копят кворум автоблока; honeypot/spam_ip терминальны.
+  IP_HIT_REASONS = %w[no_render_timestamp too_fast].freeze
 
   Result = Struct.new(:spam, :suspicious, :reason, keyword_init: true)
 
@@ -64,9 +69,13 @@ class ContactFormSpamGuard
     def record(reason:, ip:, ua:)
       return unless REASONS.include?(reason)
 
+      # Локальная репутация IP (issue #286): нетерминальные сигналы копят
+      # кворум автоблока адреса (SpamBlockedEntry.record_gate_hit!).
+      SpamBlockedEntry.record_gate_hit!(ip: ip) if IP_HIT_REASONS.include?(reason)
+
       count = increment_counter(reason)
       safe_ua = sanitize_user_agent(ua)
-      kind = %w[honeypot spam_ip].include?(reason) ? 'dropped' : 'suspicious'
+      kind = %w[honeypot spam_ip spam_contact].include?(reason) ? 'dropped' : 'suspicious'
       Rails.logger.info(
         "[contact_form] spam #{kind} reason=#{reason} ip=#{ip} ua=#{safe_ua} count=#{count}"
       )
@@ -113,16 +122,23 @@ class ContactFormSpamGuard
     end
   end
 
-  def initialize(honeypot:, rendered_at:, ip: nil, now: Time.current)
+  def initialize(honeypot:, rendered_at:, ip: nil, email: nil, phone: nil, visitor_token: nil, now: Time.current)
     @honeypot = honeypot.to_s.strip
     @rendered_at = rendered_at
     @ip = ip.to_s.strip
+    @email = email
+    @phone = phone
+    @visitor_token = visitor_token
     @now = now.to_f
   end
 
   def call
     return spam('honeypot') if @honeypot.present?
     return spam('spam_ip') if @ip.present? && SpamBlockedEntry.ip_blocked?(@ip)
+    # Контакт, забаненный пометкой лида спамом (issue #288), — молчаливый
+    # дроп, как и IP из блэклиста: бот не должен узнать о блокировке.
+    return spam('spam_contact') if SpamBlockedEntry.contact_blocked?(email: @email, phone: @phone,
+                                                                     visitor_token: @visitor_token)
     return suspicious('no_render_timestamp') if @rendered_at.blank?
     return suspicious('too_fast') if @now - @rendered_at.to_f < MIN_FILL_SECONDS
 
